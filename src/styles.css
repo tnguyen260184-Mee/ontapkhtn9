@@ -1,0 +1,328 @@
+:root {
+  --khtn-teal-950: #00332b;
+  --khtn-teal-900: #004d40;
+  --khtn-teal-700: #0f766e;
+  --khtn-teal-600: #0d9488;
+  --khtn-emerald-600: #059669;
+  --khtn-orange-500: #f97316;
+  --khtn-orange-600: #ea580c;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  background: linear-gradient(180deg, #eefbf9 0%, #f8fafc 48%, #fff7ed 100%);
+  color: #0f172a;
+  overflow-x: hidden;
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+/* MathJax responsive container */
+mjx-container {
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+mjx-container[display="true"] {
+  display: block !important;
+  margin: 0.65rem 0;
+  padding: 0.2rem 0;
+}
+
+/* Question illustration images */
+.qimg {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  margin: 0.65rem auto;
+  padding: 0.35rem;
+  border-radius: 0.85rem;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  cursor: zoom-in;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.qimg:hover {
+  transform: scale(1.015);
+  border-color: #0d9488;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: #e2e8f0;
+}
+::-webkit-scrollbar-thumb {
+  background: #5eead4;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #0d9488;
+}
+
+/* Toast animations */
+@keyframes slideInToast {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.toast-anim {
+  animation: slideInToast 0.25s ease-out forwards;
+}
+
+/* Validation shake animation */
+@keyframes gentleShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+.shake-anim {
+  animation: gentleShake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  border-color: #f43f5e !important;
+  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.24) !important;
+}
+
+/* Pop celebration */
+@keyframes popCelebration {
+  0% { transform: scale(0.9); opacity: 0; }
+  65% { transform: scale(1.03); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+.pop-anim {
+  animation: popCelebration 0.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Drop zone active highlight */
+.drop-zone-active {
+  border-color: #f97316 !important;
+  background-color: #fff7ed !important;
+}
+
+/* Confetti layer */
+#confetti-canvas {
+  width: 100vw;
+  height: 100vh;
+}
+
+/* =========================================================================
+   DARK MODE (DỊU MẮT KHI ÔN BÀI BUỔI TỐI)
+========================================================================= */
+body.dark-mode {
+  background: #0b141a !important;
+  color: #e2e8f0 !important;
+}
+
+body.dark-mode ::-webkit-scrollbar-track {
+  background: #13222d;
+}
+body.dark-mode ::-webkit-scrollbar-thumb {
+  background: #115e59;
+}
+
+body.dark-mode .bg-white,
+body.dark-mode .bg-white\/95,
+body.dark-mode .bg-white\/90 {
+  background-color: #13212c !important;
+  color: #e2e8f0;
+}
+
+body.dark-mode .bg-slate-50,
+body.dark-mode .bg-slate-50\/60,
+body.dark-mode .bg-slate-50\/70,
+body.dark-mode .bg-slate-50\/80 {
+  background-color: #182a37 !important;
+}
+
+body.dark-mode .bg-slate-100 {
+  background-color: #1f3444 !important;
+  color: #e2e8f0 !important;
+}
+
+body.dark-mode .bg-slate-200 {
+  background-color: #274052 !important;
+  color: #e2e8f0 !important;
+}
+
+body.dark-mode .border-slate-100,
+body.dark-mode .border-slate-200 {
+  border-color: #263f52 !important;
+}
+
+body.dark-mode .border-slate-300 {
+  border-color: #35546b !important;
+}
+
+body.dark-mode .text-slate-900,
+body.dark-mode .text-slate-800 {
+  color: #f1f5f9 !important;
+}
+
+body.dark-mode .text-slate-700 {
+  color: #cbd5e1 !important;
+}
+
+body.dark-mode .text-slate-600,
+body.dark-mode .text-slate-500 {
+  color: #94a3b8 !important;
+}
+
+body.dark-mode input,
+body.dark-mode select,
+body.dark-mode textarea {
+  background-color: #0e1a23 !important;
+  color: #f8fafc !important;
+  border-color: #35546b !important;
+}
+
+body.dark-mode input::placeholder,
+body.dark-mode textarea::placeholder {
+  color: #64748b !important;
+}
+
+body.dark-mode .bg-teal-50,
+body.dark-mode .bg-teal-50\/60,
+body.dark-mode .bg-teal-100,
+body.dark-mode .bg-emerald-50,
+body.dark-mode .bg-emerald-50\/60,
+body.dark-mode .bg-emerald-100,
+body.dark-mode .bg-sky-50,
+body.dark-mode .bg-sky-100,
+body.dark-mode .bg-orange-50,
+body.dark-mode .bg-orange-100,
+body.dark-mode .bg-amber-50,
+body.dark-mode .bg-amber-100,
+body.dark-mode .bg-rose-50,
+body.dark-mode .bg-rose-100,
+body.dark-mode .bg-indigo-50,
+body.dark-mode .bg-indigo-100,
+body.dark-mode .bg-purple-50,
+body.dark-mode .bg-purple-100 {
+  background-color: rgba(25, 47, 62, 0.88) !important;
+}
+
+body.dark-mode .text-teal-900,
+body.dark-mode .text-teal-800,
+body.dark-mode .text-teal-700 {
+  color: #5eead4 !important;
+}
+
+body.dark-mode .text-emerald-900,
+body.dark-mode .text-emerald-800,
+body.dark-mode .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+
+body.dark-mode .text-sky-900,
+body.dark-mode .text-sky-800,
+body.dark-mode .text-sky-700 {
+  color: #7dd3fc !important;
+}
+
+body.dark-mode .text-orange-900,
+body.dark-mode .text-orange-800,
+body.dark-mode .text-orange-700 {
+  color: #fdba74 !important;
+}
+
+body.dark-mode .text-amber-900,
+body.dark-mode .text-amber-800,
+body.dark-mode .text-amber-700 {
+  color: #fde68a !important;
+}
+
+body.dark-mode .text-rose-900,
+body.dark-mode .text-rose-800,
+body.dark-mode .text-rose-700 {
+  color: #fda4af !important;
+}
+
+body.dark-mode .border-teal-200,
+body.dark-mode .border-teal-300,
+body.dark-mode .border-emerald-200,
+body.dark-mode .border-emerald-300,
+body.dark-mode .border-sky-200,
+body.dark-mode .border-orange-200,
+body.dark-mode .border-orange-300,
+body.dark-mode .border-amber-200,
+body.dark-mode .border-amber-300,
+body.dark-mode .border-rose-200,
+body.dark-mode .border-rose-300 {
+  border-color: #2c4a5e !important;
+}
+
+/* Keep white background behind dark-line diagrams in Dark Mode */
+body.dark-mode .qimg {
+  background-color: #f8fafc !important;
+  border-color: #334155 !important;
+}
+
+body.dark-mode .drop-zone-active {
+  background-color: rgba(249, 115, 22, 0.16) !important;
+}
+
+/* =========================================================================
+   PRINT STYLESHEET (A4 REPORT)
+========================================================================= */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #app-header,
+  footer,
+  .no-print,
+  #app-modal,
+  #app-lightbox,
+  #toast-container,
+  #confetti-canvas {
+    display: none !important;
+  }
+
+  #app-main {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-page-break {
+    break-before: page;
+    page-break-before: always;
+  }
+}
