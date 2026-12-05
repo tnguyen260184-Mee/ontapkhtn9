@@ -522,6 +522,112 @@
       if (lb) lb.classList.add('hidden');
     },
 
+    showSubmitOverlay({ status = 'loading', title = '', subtitle = '', summary = '', buttonText = 'Xem chi tiết kết quả', retryText = '', onRetry = null } = {}) {
+      const overlay = document.getElementById('submit-overlay');
+      const card = document.getElementById('submit-overlay-card');
+      if (!overlay || !card) return;
+
+      const baseCardCls = 'bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md sm:max-w-lg p-7 sm:p-9 text-center';
+      card.className = baseCardCls;
+
+      if (status === 'loading') {
+        overlay.dataset.closable = '0';
+        card.innerHTML =
+          '<div class="w-20 h-20 mx-auto mb-5 rounded-full bg-teal-50 border border-teal-200 flex items-center justify-center">' +
+            '<div class="w-11 h-11 rounded-full border-4 border-teal-200 border-t-teal-600 animate-spin"></div>' +
+          '</div>' +
+          '<h3 class="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">' +
+            escapeHtml(title || 'Đang nộp bài...') +
+          '</h3>' +
+          '<p class="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">' +
+            escapeHtml(subtitle || 'Vui lòng chờ trong giây lát, không đóng trình duyệt.') +
+          '</p>';
+      } else {
+        overlay.dataset.closable = '1';
+        const palette = {
+          synced: {
+            iconWrap: 'bg-emerald-100 text-emerald-600',
+            icon: 'check-circle-2',
+            titleCls: 'text-emerald-700',
+            btnCls: 'bg-emerald-600 hover:bg-emerald-700 text-white'
+          },
+          local: {
+            iconWrap: 'bg-teal-100 text-teal-600',
+            icon: 'check-circle-2',
+            titleCls: 'text-teal-700',
+            btnCls: 'bg-teal-600 hover:bg-teal-700 text-white'
+          },
+          error: {
+            iconWrap: 'bg-amber-100 text-amber-600',
+            icon: 'alert-triangle',
+            titleCls: 'text-amber-700',
+            btnCls: 'bg-amber-600 hover:bg-amber-700 text-white'
+          }
+        }[status] || {
+          iconWrap: 'bg-teal-100 text-teal-600',
+          icon: 'check-circle-2',
+          titleCls: 'text-teal-700',
+          btnCls: 'bg-teal-600 hover:bg-teal-700 text-white'
+        };
+
+        void card.offsetWidth;
+        card.className = baseCardCls + ' pop-anim';
+
+        const summaryHtml = summary
+          ? '<div class="mt-4 px-4 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-800">' +
+              escapeHtml(summary) +
+            '</div>'
+          : '';
+
+        const hasRetry = Boolean(retryText && typeof onRetry === 'function');
+        const actionsHtml = hasRetry
+          ? '<div class="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">' +
+              '<button id="submit-overlay-retry" type="button" ' +
+                'class="px-6 py-3 rounded-2xl text-base font-extrabold shadow-md transition cursor-pointer bg-orange-500 hover:bg-orange-600 text-white w-full sm:w-auto">' +
+                escapeHtml(retryText) +
+              '</button>' +
+              '<button id="submit-overlay-close" type="button" ' +
+                'class="px-6 py-3 rounded-2xl text-base font-bold border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer w-full sm:w-auto">' +
+                escapeHtml(buttonText) +
+              '</button>' +
+            '</div>'
+          : '<button type="button" onclick="KHTN9.ui.closeSubmitOverlay()" ' +
+              'class="w-full sm:w-auto mt-6 px-7 py-3 rounded-2xl text-base font-extrabold shadow-md transition cursor-pointer ' + palette.btnCls + '">' +
+              escapeHtml(buttonText) +
+            '</button>';
+
+        card.innerHTML =
+          '<div class="w-20 h-20 mx-auto mb-5 rounded-full ' + palette.iconWrap + ' flex items-center justify-center">' +
+            '<i data-lucide="' + palette.icon + '" class="w-11 h-11"></i>' +
+          '</div>' +
+          '<h3 class="text-2xl sm:text-3xl font-black tracking-tight ' + palette.titleCls + '">' +
+            escapeHtml(title) +
+          '</h3>' +
+          (subtitle
+            ? '<p class="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">' + escapeHtml(subtitle) + '</p>'
+            : '') +
+          summaryHtml +
+          actionsHtml;
+
+        if (hasRetry) {
+          const retryBtn = document.getElementById('submit-overlay-retry');
+          const closeBtn = document.getElementById('submit-overlay-close');
+          if (retryBtn) retryBtn.addEventListener('click', onRetry);
+          if (closeBtn) closeBtn.addEventListener('click', KHTN9.ui.closeSubmitOverlay);
+        }
+      }
+
+      overlay.classList.remove('hidden');
+      refreshIcons();
+    },
+
+    closeSubmitOverlay() {
+      const overlay = document.getElementById('submit-overlay');
+      if (!overlay) return;
+      overlay.classList.add('hidden');
+      overlay.dataset.closable = '0';
+    },
+
     confetti() {
       const canvas = document.getElementById('confetti-canvas');
       if (!canvas) return;
@@ -802,8 +908,21 @@
         if (e.target === lb) KHTN9.ui.closeLightbox();
       });
     }
+    const submitOverlay = document.getElementById('submit-overlay');
+    if (submitOverlay) {
+      submitOverlay.addEventListener('click', (e) => {
+        if (e.target === submitOverlay && submitOverlay.dataset.closable === '1') {
+          KHTN9.ui.closeSubmitOverlay();
+        }
+      });
+    }
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        const subEl = document.getElementById('submit-overlay');
+        if (subEl && !subEl.classList.contains('hidden')) {
+          if (subEl.dataset.closable === '1') KHTN9.ui.closeSubmitOverlay();
+          return;
+        }
         const lbEl = document.getElementById('app-lightbox');
         if (lbEl && !lbEl.classList.contains('hidden')) {
           KHTN9.ui.closeLightbox();

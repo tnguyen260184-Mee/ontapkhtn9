@@ -404,7 +404,7 @@
       html += '    <div class="flex flex-wrap gap-3">';
       ['Đúng', 'Sai'].forEach(function (choice) {
         var isSelected = userVal === choice;
-        var isKey = String(q.key).trim() === choice;
+        var isKey = KHTN9.utils.gradeQuestion(q, choice).correct;
         var cls = 'border-slate-200 bg-slate-50 hover:border-teal-400 text-slate-700';
         if (checkRes) {
           if (isKey) {
@@ -1202,9 +1202,6 @@
     html += '      <div class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 text-teal-800 border border-teal-200 text-xs sm:text-sm font-bold">';
     html += '        <span id="exam-progress-text">' + answeredCount + '/' + total + '</span> câu';
     html += '      </div>';
-    html += '      <button type="button" id="btn-exam-submit" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-orange-500 hover:bg-orange-600 text-white shadow-sm transition cursor-pointer">';
-    html += '        <i data-lucide="send" class="w-4 h-4"></i> Nộp bài';
-    html += '      </button>';
     html += '      <button type="button" id="btn-exam-exit" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer">';
     html += '        Thoát';
     html += '      </button>';
@@ -1461,9 +1458,7 @@
       }
     }
 
-    var subTop = container.querySelector('#btn-exam-submit');
     var subBot = container.querySelector('#btn-exam-submit-bottom');
-    if (subTop) subTop.addEventListener('click', handleSubmitRequest);
     if (subBot) subBot.addEventListener('click', handleSubmitRequest);
 
     var exitBtn = container.querySelector('#btn-exam-exit');
@@ -1496,7 +1491,24 @@
     session.submitting = true;
     clearExamTimer();
 
-    var elapsedSec = Math.max(1, Math.floor((Date.now() - session.startTime) / 1000));
+    var subBotEl = document.getElementById('btn-exam-submit-bottom');
+    if (subBotEl) subBotEl.disabled = true;
+
+    var isConnected = Boolean(KHTN9.api && KHTN9.api.isConnected());
+    if (KHTN9.ui && typeof KHTN9.ui.showSubmitOverlay === 'function') {
+      KHTN9.ui.showSubmitOverlay({
+        status: 'loading',
+        title: 'Đang nộp bài...',
+        subtitle: isConnected
+          ? 'Hệ thống đang chấm điểm và gửi bài về Google Sheet của giáo viên. Vui lòng chờ trong giây lát...'
+          : 'Hệ thống đang chấm điểm và lưu kết quả bài làm...'
+      });
+    }
+
+    if (!session.frozenElapsedSec) {
+      session.frozenElapsedSec = Math.max(1, Math.floor((Date.now() - session.startTime) / 1000));
+    }
+    var elapsedSec = session.frozenElapsedSec;
     var minutes = Number((elapsedSec / 60).toFixed(1));
     var autoTotal = 0;
     var correct = 0;
@@ -1512,8 +1524,8 @@
     var detailParts = [];
     var essayParts = [];
     var reviewItems = [];
-    var wrongAdded = 0;
-    var wrongCleared = 0;
+    var wrongToAdd = [];
+    var wrongToRemove = [];
 
     for (var i = 0; i < session.items.length; i++) {
       var item = session.items[i];
@@ -1560,18 +1572,16 @@
         }
 
         if (isRight) {
-          if (session.mode === 'wrong' && KHTN9.state.wrongIds.indexOf(q.n) !== -1) {
-            removeWrongId(q.n);
-            wrongCleared++;
+          if (session.mode === 'wrong') {
+            wrongToRemove.push(q.n);
           }
         } else {
-          if (KHTN9.state.wrongIds.indexOf(q.n) === -1) wrongAdded++;
-          addWrongId(q.n);
+          wrongToAdd.push(q.n);
         }
 
-        var dispAns = rawVal || '(Bỏ trống)';
+        var logAns = (q.type === 'mcq' ? origVal : rawVal) || 'Bỏ trống';
         var corrDisp = q.type === 'mcq' ? item.correctDisplayLetter : q.key;
-        detailParts.push('C' + q.n + ': ' + (isRight ? 'Đúng' : 'Sai') + ' [' + dispAns + '/' + (q.key || '') + ']');
+        detailParts.push('C' + q.n + ': ' + (isRight ? '✓' : '✗') + ' [' + logAns + '/' + (q.key || '') + ']');
 
         reviewItems.push({
           n: q.n,
@@ -1618,35 +1628,82 @@
     var syncState = 'local'; // 'synced' | 'local' | 'error'
     var syncErrorMsg = '';
 
-    if (KHTN9.api && KHTN9.api.isConnected()) {
-      try {
-        var payload = {
-          action: 'submit',
-          time: nowIso,
-          name: info.name,
-          cls: info.cls,
-          scope: session.scope,
-          correct: correct,
-          autoTotal: autoTotal,
-          score: score !== null ? score : 0,
-          essayDone: essayDone,
-          essayTotal: essayTotal,
-          minutes: minutes,
-          examLabel: session.label,
-          detail: detailParts.join(' | '),
-          essays: essayParts.join('\n---\n')
-        };
-        var resp = await KHTN9.api.submit(payload);
-        if (resp && resp.ok) {
-          syncState = 'synced';
-          historyEntry.sheetSynced = true;
-        } else {
-          syncState = 'error';
-          syncErrorMsg = (resp && resp.error) ? resp.error : 'Không rõ lỗi từ Google Sheet';
+    if (isConnected) {
+      var payload = {
+        action: 'submit',
+        time: nowIso,
+        name: info.name,
+        cls: info.cls,
+        scope: session.scope,
+        correct: correct,
+        autoTotal: autoTotal,
+        score: score !== null ? score : 0,
+        essayDone: essayDone,
+        essayTotal: essayTotal,
+        minutes: minutes,
+        examLabel: session.label,
+        detail: detailParts.join(' | '),
+        essays: essayParts.join('\n---\n')
+      };
+
+      for (var attempt = 1; attempt <= 2; attempt++) {
+        if (attempt === 2) {
+          if (KHTN9.ui && typeof KHTN9.ui.showSubmitOverlay === 'function') {
+            KHTN9.ui.showSubmitOverlay({
+              status: 'loading',
+              title: 'Đang nộp bài...',
+              subtitle: 'Máy chủ Google đang bận, hệ thống đang tự động thử gửi lại (lần 2)...'
+            });
+          }
+          await new Promise(function (resolve) { setTimeout(resolve, 1500); });
         }
-      } catch (err) {
-        syncState = 'error';
-        syncErrorMsg = String(err && err.message ? err.message : err);
+
+        try {
+          var resp = await KHTN9.api.submit(payload);
+          if (resp && resp.ok) {
+            syncState = 'synced';
+            historyEntry.sheetSynced = true;
+            syncErrorMsg = '';
+            break;
+          } else {
+            syncState = 'error';
+            syncErrorMsg = (resp && resp.error) ? resp.error : 'Không rõ lỗi từ Google Sheet';
+          }
+        } catch (err) {
+          syncState = 'error';
+          syncErrorMsg = String(err && err.message ? err.message : err);
+        }
+      }
+
+      if (syncState === 'error') {
+        session.submitting = false;
+        if (subBotEl) subBotEl.disabled = false;
+        if (KHTN9.ui && typeof KHTN9.ui.showSubmitOverlay === 'function') {
+          KHTN9.ui.showSubmitOverlay({
+            status: 'error',
+            title: 'Chưa nộp được bài về giáo viên',
+            subtitle: 'Lỗi kết nối Google Sheet (' + syncErrorMsg + '). Toàn bộ câu trả lời của em vẫn được giữ nguyên — hãy bấm "Nộp lại ngay" hoặc quay lại bài làm để nộp lại sau vài giây.',
+            retryText: 'Nộp lại ngay',
+            buttonText: 'Quay lại bài làm',
+            onRetry: function () { finishExamSession(); }
+          });
+        }
+        return;
+      }
+    }
+
+    var wrongAdded = 0;
+    var wrongCleared = 0;
+    for (var wi = 0; wi < wrongToAdd.length; wi++) {
+      if (!Array.isArray(KHTN9.state.wrongIds) || KHTN9.state.wrongIds.indexOf(wrongToAdd[wi]) === -1) {
+        wrongAdded++;
+      }
+      addWrongId(wrongToAdd[wi]);
+    }
+    for (var wr = 0; wr < wrongToRemove.length; wr++) {
+      if (Array.isArray(KHTN9.state.wrongIds) && KHTN9.state.wrongIds.indexOf(wrongToRemove[wr]) !== -1) {
+        removeWrongId(wrongToRemove[wr]);
+        wrongCleared++;
       }
     }
 
@@ -1673,12 +1730,29 @@
     if (score !== null && score >= 8.0 && KHTN9.ui && typeof KHTN9.ui.confetti === 'function') {
       KHTN9.ui.confetti();
     }
-    if (syncState === 'synced') {
-      KHTN9.ui.toast('Đã nộp bài và lưu kết quả lên Google Sheet!', 'success');
-    } else if (syncState === 'error') {
-      KHTN9.ui.toast('Đã lưu kết quả cục bộ (lỗi gửi Google Sheet: ' + syncErrorMsg + ')', 'warning');
-    } else {
-      KHTN9.ui.toast('Đã hoàn tất và lưu kết quả trên máy!', 'success');
+
+    var summaryText = historyEntry.essayOnly
+      ? ('Đã hoàn thành ' + essayDone + '/' + essayTotal + ' câu tự luận')
+      : ('Điểm phần tự chấm: ' + historyEntry.score.toFixed(2) + '/10 (Đúng ' + correct + '/' + autoTotal + ' câu' + (essayTotal > 0 ? ' · Tự luận ' + essayDone + '/' + essayTotal : '') + ')');
+
+    if (KHTN9.ui && typeof KHTN9.ui.showSubmitOverlay === 'function') {
+      if (syncState === 'synced') {
+        KHTN9.ui.showSubmitOverlay({
+          status: 'synced',
+          title: 'Đã nộp bài về giáo viên!',
+          subtitle: 'Bài làm của em đã được chấm và đồng bộ thành công lên Google Sheet.',
+          summary: summaryText,
+          buttonText: 'Xem chi tiết kết quả'
+        });
+      } else {
+        KHTN9.ui.showSubmitOverlay({
+          status: 'local',
+          title: 'Đã nộp bài thành công!',
+          subtitle: 'Kết quả đã được chấm và lưu trên thiết bị này (chưa kết nối Google Sheet).',
+          summary: summaryText,
+          buttonText: 'Xem chi tiết kết quả'
+        });
+      }
     }
   }
 

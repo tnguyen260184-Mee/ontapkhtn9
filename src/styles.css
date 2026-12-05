@@ -304,6 +304,7 @@ body.dark-mode .drop-zone-active {
   .no-print,
   #app-modal,
   #app-lightbox,
+  #submit-overlay,
   #toast-container,
   #confetti-canvas {
     display: none !important;

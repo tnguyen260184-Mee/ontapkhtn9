@@ -345,6 +345,7 @@ body.dark-mode .drop-zone-active {
   .no-print,
   #app-modal,
   #app-lightbox,
+  #submit-overlay,
   #toast-container,
   #confetti-canvas {
     display: none !important;
@@ -423,6 +424,11 @@ body.dark-mode .drop-zone-active {
     <div class="bg-white rounded-2xl p-2 sm:p-3 shadow-2xl max-w-5xl max-h-[82vh] flex items-center justify-center overflow-auto">
       <img id="lightbox-img" src="" alt="Ảnh phóng to" class="max-w-full max-h-[78vh] object-contain rounded-xl" />
     </div>
+  </div>
+
+  <!-- Centered Submit Status Overlay -->
+  <div id="submit-overlay" data-closable="0" class="no-print fixed inset-0 z-[9996] hidden bg-slate-950/70 backdrop-blur-md flex items-center justify-center p-4 sm:p-6">
+    <div id="submit-overlay-card" class="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md sm:max-w-lg p-7 sm:p-9 text-center"></div>
   </div>
 
   <!-- Confetti Canvas -->
@@ -961,6 +967,112 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
       if (lb) lb.classList.add('hidden');
     },
 
+    showSubmitOverlay({ status = 'loading', title = '', subtitle = '', summary = '', buttonText = 'Xem chi tiết kết quả', retryText = '', onRetry = null } = {}) {
+      const overlay = document.getElementById('submit-overlay');
+      const card = document.getElementById('submit-overlay-card');
+      if (!overlay || !card) return;
+
+      const baseCardCls = 'bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-md sm:max-w-lg p-7 sm:p-9 text-center';
+      card.className = baseCardCls;
+
+      if (status === 'loading') {
+        overlay.dataset.closable = '0';
+        card.innerHTML =
+          '<div class="w-20 h-20 mx-auto mb-5 rounded-full bg-teal-50 border border-teal-200 flex items-center justify-center">' +
+            '<div class="w-11 h-11 rounded-full border-4 border-teal-200 border-t-teal-600 animate-spin"></div>' +
+          '</div>' +
+          '<h3 class="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">' +
+            escapeHtml(title || 'Đang nộp bài...') +
+          '</h3>' +
+          '<p class="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">' +
+            escapeHtml(subtitle || 'Vui lòng chờ trong giây lát, không đóng trình duyệt.') +
+          '</p>';
+      } else {
+        overlay.dataset.closable = '1';
+        const palette = {
+          synced: {
+            iconWrap: 'bg-emerald-100 text-emerald-600',
+            icon: 'check-circle-2',
+            titleCls: 'text-emerald-700',
+            btnCls: 'bg-emerald-600 hover:bg-emerald-700 text-white'
+          },
+          local: {
+            iconWrap: 'bg-teal-100 text-teal-600',
+            icon: 'check-circle-2',
+            titleCls: 'text-teal-700',
+            btnCls: 'bg-teal-600 hover:bg-teal-700 text-white'
+          },
+          error: {
+            iconWrap: 'bg-amber-100 text-amber-600',
+            icon: 'alert-triangle',
+            titleCls: 'text-amber-700',
+            btnCls: 'bg-amber-600 hover:bg-amber-700 text-white'
+          }
+        }[status] || {
+          iconWrap: 'bg-teal-100 text-teal-600',
+          icon: 'check-circle-2',
+          titleCls: 'text-teal-700',
+          btnCls: 'bg-teal-600 hover:bg-teal-700 text-white'
+        };
+
+        void card.offsetWidth;
+        card.className = baseCardCls + ' pop-anim';
+
+        const summaryHtml = summary
+          ? '<div class="mt-4 px-4 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-800">' +
+              escapeHtml(summary) +
+            '</div>'
+          : '';
+
+        const hasRetry = Boolean(retryText && typeof onRetry === 'function');
+        const actionsHtml = hasRetry
+          ? '<div class="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">' +
+              '<button id="submit-overlay-retry" type="button" ' +
+                'class="px-6 py-3 rounded-2xl text-base font-extrabold shadow-md transition cursor-pointer bg-orange-500 hover:bg-orange-600 text-white w-full sm:w-auto">' +
+                escapeHtml(retryText) +
+              '</button>' +
+              '<button id="submit-overlay-close" type="button" ' +
+                'class="px-6 py-3 rounded-2xl text-base font-bold border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer w-full sm:w-auto">' +
+                escapeHtml(buttonText) +
+              '</button>' +
+            '</div>'
+          : '<button type="button" onclick="KHTN9.ui.closeSubmitOverlay()" ' +
+              'class="w-full sm:w-auto mt-6 px-7 py-3 rounded-2xl text-base font-extrabold shadow-md transition cursor-pointer ' + palette.btnCls + '">' +
+              escapeHtml(buttonText) +
+            '</button>';
+
+        card.innerHTML =
+          '<div class="w-20 h-20 mx-auto mb-5 rounded-full ' + palette.iconWrap + ' flex items-center justify-center">' +
+            '<i data-lucide="' + palette.icon + '" class="w-11 h-11"></i>' +
+          '</div>' +
+          '<h3 class="text-2xl sm:text-3xl font-black tracking-tight ' + palette.titleCls + '">' +
+            escapeHtml(title) +
+          '</h3>' +
+          (subtitle
+            ? '<p class="mt-3 text-sm sm:text-base text-slate-600 leading-relaxed">' + escapeHtml(subtitle) + '</p>'
+            : '') +
+          summaryHtml +
+          actionsHtml;
+
+        if (hasRetry) {
+          const retryBtn = document.getElementById('submit-overlay-retry');
+          const closeBtn = document.getElementById('submit-overlay-close');
+          if (retryBtn) retryBtn.addEventListener('click', onRetry);
+          if (closeBtn) closeBtn.addEventListener('click', KHTN9.ui.closeSubmitOverlay);
+        }
+      }
+
+      overlay.classList.remove('hidden');
+      refreshIcons();
+    },
+
+    closeSubmitOverlay() {
+      const overlay = document.getElementById('submit-overlay');
+      if (!overlay) return;
+      overlay.classList.add('hidden');
+      overlay.dataset.closable = '0';
+    },
+
     confetti() {
       const canvas = document.getElementById('confetti-canvas');
       if (!canvas) return;
@@ -1241,8 +1353,21 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
         if (e.target === lb) KHTN9.ui.closeLightbox();
       });
     }
+    const submitOverlay = document.getElementById('submit-overlay');
+    if (submitOverlay) {
+      submitOverlay.addEventListener('click', (e) => {
+        if (e.target === submitOverlay && submitOverlay.dataset.closable === '1') {
+          KHTN9.ui.closeSubmitOverlay();
+        }
+      });
+    }
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        const subEl = document.getElementById('submit-overlay');
+        if (subEl && !subEl.classList.contains('hidden')) {
+          if (subEl.dataset.closable === '1') KHTN9.ui.closeSubmitOverlay();
+          return;
+        }
         const lbEl = document.getElementById('app-lightbox');
         if (lbEl && !lbEl.classList.contains('hidden')) {
           KHTN9.ui.closeLightbox();
@@ -1686,7 +1811,7 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
       html += '    <div class="flex flex-wrap gap-3">';
       ['Đúng', 'Sai'].forEach(function (choice) {
         var isSelected = userVal === choice;
-        var isKey = String(q.key).trim() === choice;
+        var isKey = KHTN9.utils.gradeQuestion(q, choice).correct;
         var cls = 'border-slate-200 bg-slate-50 hover:border-teal-400 text-slate-700';
         if (checkRes) {
           if (isKey) {
@@ -2484,9 +2609,6 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
     html += '      <div class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 text-teal-800 border border-teal-200 text-xs sm:text-sm font-bold">';
     html += '        <span id="exam-progress-text">' + answeredCount + '/' + total + '</span> câu';
     html += '      </div>';
-    html += '      <button type="button" id="btn-exam-submit" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-orange-500 hover:bg-orange-600 text-white shadow-sm transition cursor-pointer">';
-    html += '        <i data-lucide="send" class="w-4 h-4"></i> Nộp bài';
-    html += '      </button>';
     html += '      <button type="button" id="btn-exam-exit" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition cursor-pointer">';
     html += '        Thoát';
     html += '      </button>';
@@ -2743,9 +2865,7 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
       }
     }
 
-    var subTop = container.querySelector('#btn-exam-submit');
     var subBot = container.querySelector('#btn-exam-submit-bottom');
-    if (subTop) subTop.addEventListener('click', handleSubmitRequest);
     if (subBot) subBot.addEventListener('click', handleSubmitRequest);
 
     var exitBtn = container.querySelector('#btn-exam-exit');
@@ -2778,7 +2898,24 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
     session.submitting = true;
     clearExamTimer();
 
-    var elapsedSec = Math.max(1, Math.floor((Date.now() - session.startTime) / 1000));
+    var subBotEl = document.getElementById('btn-exam-submit-bottom');
+    if (subBotEl) subBotEl.disabled = true;
+
+    var isConnected = Boolean(KHTN9.api && KHTN9.api.isConnected());
+    if (KHTN9.ui && typeof KHTN9.ui.showSubmitOverlay === 'function') {
+      KHTN9.ui.showSubmitOverlay({
+        status: 'loading',
+        title: 'Đang nộp bài...',
+        subtitle: isConnected
+          ? 'Hệ thống đang chấm điểm và gửi bài về Google Sheet của giáo viên. Vui lòng chờ trong giây lát...'
+          : 'Hệ thống đang chấm điểm và lưu kết quả bài làm...'
+      });
+    }
+
+    if (!session.frozenElapsedSec) {
+      session.frozenElapsedSec = Math.max(1, Math.floor((Date.now() - session.startTime) / 1000));
+    }
+    var elapsedSec = session.frozenElapsedSec;
     var minutes = Number((elapsedSec / 60).toFixed(1));
     var autoTotal = 0;
     var correct = 0;
@@ -2794,8 +2931,8 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
     var detailParts = [];
     var essayParts = [];
     var reviewItems = [];
-    var wrongAdded = 0;
-    var wrongCleared = 0;
+    var wrongToAdd = [];
+    var wrongToRemove = [];
 
     for (var i = 0; i < session.items.length; i++) {
       var item = session.items[i];
@@ -2842,18 +2979,16 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
         }
 
         if (isRight) {
-          if (session.mode === 'wrong' && KHTN9.state.wrongIds.indexOf(q.n) !== -1) {
-            removeWrongId(q.n);
-            wrongCleared++;
+          if (session.mode === 'wrong') {
+            wrongToRemove.push(q.n);
           }
         } else {
-          if (KHTN9.state.wrongIds.indexOf(q.n) === -1) wrongAdded++;
-          addWrongId(q.n);
+          wrongToAdd.push(q.n);
         }
 
-        var dispAns = rawVal || '(Bỏ trống)';
+        var logAns = (q.type === 'mcq' ? origVal : rawVal) || 'Bỏ trống';
         var corrDisp = q.type === 'mcq' ? item.correctDisplayLetter : q.key;
-        detailParts.push('C' + q.n + ': ' + (isRight ? 'Đúng' : 'Sai') + ' [' + dispAns + '/' + (q.key || '') + ']');
+        detailParts.push('C' + q.n + ': ' + (isRight ? '✓' : '✗') + ' [' + logAns + '/' + (q.key || '') + ']');
 
         reviewItems.push({
           n: q.n,
@@ -2900,35 +3035,82 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
     var syncState = 'local'; // 'synced' | 'local' | 'error'
     var syncErrorMsg = '';
 
-    if (KHTN9.api && KHTN9.api.isConnected()) {
-      try {
-        var payload = {
-          action: 'submit',
-          time: nowIso,
-          name: info.name,
-          cls: info.cls,
-          scope: session.scope,
-          correct: correct,
-          autoTotal: autoTotal,
-          score: score !== null ? score : 0,
-          essayDone: essayDone,
-          essayTotal: essayTotal,
-          minutes: minutes,
-          examLabel: session.label,
-          detail: detailParts.join(' | '),
-          essays: essayParts.join('\n---\n')
-        };
-        var resp = await KHTN9.api.submit(payload);
-        if (resp && resp.ok) {
-          syncState = 'synced';
-          historyEntry.sheetSynced = true;
-        } else {
-          syncState = 'error';
-          syncErrorMsg = (resp && resp.error) ? resp.error : 'Không rõ lỗi từ Google Sheet';
+    if (isConnected) {
+      var payload = {
+        action: 'submit',
+        time: nowIso,
+        name: info.name,
+        cls: info.cls,
+        scope: session.scope,
+        correct: correct,
+        autoTotal: autoTotal,
+        score: score !== null ? score : 0,
+        essayDone: essayDone,
+        essayTotal: essayTotal,
+        minutes: minutes,
+        examLabel: session.label,
+        detail: detailParts.join(' | '),
+        essays: essayParts.join('\n---\n')
+      };
+
+      for (var attempt = 1; attempt <= 2; attempt++) {
+        if (attempt === 2) {
+          if (KHTN9.ui && typeof KHTN9.ui.showSubmitOverlay === 'function') {
+            KHTN9.ui.showSubmitOverlay({
+              status: 'loading',
+              title: 'Đang nộp bài...',
+              subtitle: 'Máy chủ Google đang bận, hệ thống đang tự động thử gửi lại (lần 2)...'
+            });
+          }
+          await new Promise(function (resolve) { setTimeout(resolve, 1500); });
         }
-      } catch (err) {
-        syncState = 'error';
-        syncErrorMsg = String(err && err.message ? err.message : err);
+
+        try {
+          var resp = await KHTN9.api.submit(payload);
+          if (resp && resp.ok) {
+            syncState = 'synced';
+            historyEntry.sheetSynced = true;
+            syncErrorMsg = '';
+            break;
+          } else {
+            syncState = 'error';
+            syncErrorMsg = (resp && resp.error) ? resp.error : 'Không rõ lỗi từ Google Sheet';
+          }
+        } catch (err) {
+          syncState = 'error';
+          syncErrorMsg = String(err && err.message ? err.message : err);
+        }
+      }
+
+      if (syncState === 'error') {
+        session.submitting = false;
+        if (subBotEl) subBotEl.disabled = false;
+        if (KHTN9.ui && typeof KHTN9.ui.showSubmitOverlay === 'function') {
+          KHTN9.ui.showSubmitOverlay({
+            status: 'error',
+            title: 'Chưa nộp được bài về giáo viên',
+            subtitle: 'Lỗi kết nối Google Sheet (' + syncErrorMsg + '). Toàn bộ câu trả lời của em vẫn được giữ nguyên — hãy bấm "Nộp lại ngay" hoặc quay lại bài làm để nộp lại sau vài giây.',
+            retryText: 'Nộp lại ngay',
+            buttonText: 'Quay lại bài làm',
+            onRetry: function () { finishExamSession(); }
+          });
+        }
+        return;
+      }
+    }
+
+    var wrongAdded = 0;
+    var wrongCleared = 0;
+    for (var wi = 0; wi < wrongToAdd.length; wi++) {
+      if (!Array.isArray(KHTN9.state.wrongIds) || KHTN9.state.wrongIds.indexOf(wrongToAdd[wi]) === -1) {
+        wrongAdded++;
+      }
+      addWrongId(wrongToAdd[wi]);
+    }
+    for (var wr = 0; wr < wrongToRemove.length; wr++) {
+      if (Array.isArray(KHTN9.state.wrongIds) && KHTN9.state.wrongIds.indexOf(wrongToRemove[wr]) !== -1) {
+        removeWrongId(wrongToRemove[wr]);
+        wrongCleared++;
       }
     }
 
@@ -2955,12 +3137,29 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
     if (score !== null && score >= 8.0 && KHTN9.ui && typeof KHTN9.ui.confetti === 'function') {
       KHTN9.ui.confetti();
     }
-    if (syncState === 'synced') {
-      KHTN9.ui.toast('Đã nộp bài và lưu kết quả lên Google Sheet!', 'success');
-    } else if (syncState === 'error') {
-      KHTN9.ui.toast('Đã lưu kết quả cục bộ (lỗi gửi Google Sheet: ' + syncErrorMsg + ')', 'warning');
-    } else {
-      KHTN9.ui.toast('Đã hoàn tất và lưu kết quả trên máy!', 'success');
+
+    var summaryText = historyEntry.essayOnly
+      ? ('Đã hoàn thành ' + essayDone + '/' + essayTotal + ' câu tự luận')
+      : ('Điểm phần tự chấm: ' + historyEntry.score.toFixed(2) + '/10 (Đúng ' + correct + '/' + autoTotal + ' câu' + (essayTotal > 0 ? ' · Tự luận ' + essayDone + '/' + essayTotal : '') + ')');
+
+    if (KHTN9.ui && typeof KHTN9.ui.showSubmitOverlay === 'function') {
+      if (syncState === 'synced') {
+        KHTN9.ui.showSubmitOverlay({
+          status: 'synced',
+          title: 'Đã nộp bài về giáo viên!',
+          subtitle: 'Bài làm của em đã được chấm và đồng bộ thành công lên Google Sheet.',
+          summary: summaryText,
+          buttonText: 'Xem chi tiết kết quả'
+        });
+      } else {
+        KHTN9.ui.showSubmitOverlay({
+          status: 'local',
+          title: 'Đã nộp bài thành công!',
+          subtitle: 'Kết quả đã được chấm và lưu trên thiết bị này (chưa kết nối Google Sheet).',
+          summary: summaryText,
+          buttonText: 'Xem chi tiết kết quả'
+        });
+      }
     }
   }
 
