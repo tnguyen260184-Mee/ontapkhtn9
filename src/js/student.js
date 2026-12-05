@@ -2077,10 +2077,20 @@
     if (history.length === 0) {
       html += '  <p class="text-sm text-slate-500 py-4 text-center">Chưa có lượt làm đề nào. Hãy sang tab <strong>Làm đề &amp; Nộp bài</strong> để thử sức!</p>';
     } else {
+      var distinctIdentities = {};
+      for (var idIdx = 0; idIdx < history.length; idIdx++) {
+        var idKey = (String(history[idIdx].name || '').trim().toLowerCase()) + '||' + (String(history[idIdx].cls || '').trim().toUpperCase());
+        distinctIdentities[idKey] = true;
+      }
+      var showStudentCol = Object.keys(distinctIdentities).length > 1;
+
       html += '  <div class="overflow-x-auto">';
       html += '    <table class="w-full text-left text-xs sm:text-sm border-collapse">';
       html += '      <thead><tr class="border-b border-slate-200 text-slate-500 font-semibold">';
       html += '        <th class="py-2.5 pr-3">Thời gian</th>';
+      if (showStudentCol) {
+        html += '        <th class="py-2.5 pr-3">Học sinh</th>';
+      }
       html += '        <th class="py-2.5 pr-3">Đề thi</th>';
       html += '        <th class="py-2.5 pr-3">Đúng / Tự chấm</th>';
       html += '        <th class="py-2.5 pr-3">Điểm</th>';
@@ -2092,6 +2102,9 @@
         var h = history[hIdx];
         html += '      <tr class="hover:bg-slate-50/70">';
         html += '        <td class="py-2.5 pr-3 whitespace-nowrap text-slate-600">' + esc(KHTN9.utils.formatDate(h.time)) + '</td>';
+        if (showStudentCol) {
+          html += '        <td class="py-2.5 pr-3 whitespace-nowrap font-semibold text-slate-800">' + esc(h.name || '—') + (h.cls ? ' <span class="text-slate-500 font-normal">· ' + esc(h.cls) + '</span>' : '') + '</td>';
+        }
         html += '        <td class="py-2.5 pr-3 font-medium text-slate-900">' + esc(h.exam || h.examLabel || h.scope) + '</td>';
         html += '        <td class="py-2.5 pr-3">' + (h.autoTotal > 0 ? (h.correct + '/' + h.autoTotal) : ('Tự luận ' + h.essayDone + '/' + h.essayTotal)) + '</td>';
         html += '        <td class="py-2.5 pr-3 font-bold ' + (h.essayOnly ? 'text-sky-600' : (h.score >= 8 ? 'text-emerald-600' : 'text-slate-900')) + '">' + (h.essayOnly ? 'Tự luận' : Number(h.score).toFixed(2)) + '</td>';

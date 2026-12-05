@@ -16,13 +16,23 @@ var PIN = 'giaovien2026';          // <-- ĐỔI mã PIN giáo viên
 var SHEET_RESULT = 'KetQua';
 var SHEET_EXAM = 'DeThi';
 var SHEET_GUIDE = 'HuongDan';
+var SHEET_STATS = 'ThongKeLoiSai';
 var CHUNK = 40000;                 // giới hạn ô Google Sheet ~50.000 ký tự
 
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('KHTN 9')
     .addItem('Tạo / Cập nhật bảng giải thích (Sheet 1)', 'taoBangHuongDan')
+    .addItem('Cập nhật thống kê lỗi sai', 'capNhatThongKeLoiSai')
     .addToUi();
+}
+
+function capNhatThongKeLoiSai() {
+  var res = updateErrorStatsSheet_();
+  try {
+    ss_().toast('Đã cập nhật sheet "' + SHEET_STATS + '".', 'KHTN 9', 5);
+  } catch (err) {}
+  return res;
 }
 
 function taoBangHuongDan() {
@@ -87,6 +97,7 @@ function ensureGuideSheet_(force) {
     ['Tên trang tính', 'Mục đích', 'Ghi chú'],
     [SHEET_GUIDE, 'Trang hướng dẫn (Sheet 1)', 'Giải thích quy tắc chấm điểm và ký hiệu đọc kết quả cho giáo viên.'],
     [SHEET_RESULT, 'Lưu bài nộp của học sinh', 'Cột A–M: Thời gian nộp, Họ tên, Lớp, Phạm vi, Số câu đúng, Tổng câu tự chấm, Điểm /10, Tự luận đã làm, Tổng tự luận, Thời gian, Đề thi, Chi tiết (cột L), Bài tự luận (cột M).'],
+    [SHEET_STATS, 'Thống kê lỗi sai & tổng hợp HS', 'Tự động tổng hợp Top câu sai nhiều nhất theo lượt gần nhất của mỗi HS & bảng gom gọn 1 HS = 1 dòng.'],
     [SHEET_EXAM, 'Lưu ngân hàng đề tùy chỉnh', 'Tự động tạo/cập nhật khi giáo viên bấm "Lưu lên Google Sheet" trong giao diện Giáo viên.']
   ];
 
@@ -125,12 +136,12 @@ function ensureGuideSheet_(force) {
   // Cột 1 của các bảng dữ liệu in đậm nhẹ để dễ quét mắt
   sh.getRange(6, 1, 6, 1).setFontWeight('bold');
   sh.getRange(16, 1, 8, 1).setFontWeight('bold');
-  sh.getRange(27, 1, 3, 1).setFontWeight('bold');
+  sh.getRange(27, 1, 4, 1).setFontWeight('bold');
 
   // Kẻ khung cho 3 bảng
   sh.getRange(5, 1, 7, 3).setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
   sh.getRange(14, 1, 10, 3).setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
-  sh.getRange(26, 1, 4, 3).setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+  sh.getRange(26, 1, 5, 3).setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
 
   return { ok: true, sheet: SHEET_GUIDE };
 }
@@ -189,6 +200,7 @@ function submit_(d) {
       Number(d.essayDone) || 0, Number(d.essayTotal) || 0, Number(d.minutes) || 0,
       cut(d.examLabel), cut(d.detail), cut(d.essays)
     ]);
+    try { updateErrorStatsSheet_(); } catch (err) {}
     return { ok: true, row: sh.getLastRow() };
   } finally { lock.releaseLock(); }
 }
@@ -229,8 +241,267 @@ function results_() {
   var rows = vals.map(function (r) {
     return {
       time: r[0] instanceof Date ? r[0].toISOString() : r[0], name: r[1], cls: r[2], scope: r[3],
-      correct: r[4], autoTotal: r[5], score: r[6], essayDone: r[7], essayTotal: r[8], minutes: r[9], exam: r[10]
+      correct: r[4], autoTotal: r[5], score: r[6], essayDone: r[7], essayTotal: r[8], minutes: r[9], exam: r[10],
+      detail: r[11] || ''
     };
   });
   return { ok: true, rows: rows.slice(-500).reverse() };
+}
+
+/* ---------- Thống kê lỗi sai & tổng hợp học sinh trên Sheet ---------- */
+function normCls_(c) {
+  return String(c == null ? '' : c).trim().replace(/\s+/g, '').toUpperCase();
+}
+
+function normStudentKey_(name, cls) {
+  return String(name == null ? '' : name).trim().replace(/\s+/g, ' ').toLowerCase() + '||' + normCls_(cls);
+}
+
+function parseDetailEntries_(detailStr) {
+  if (!detailStr) return [];
+  var parts = String(detailStr).split('|');
+  var out = [];
+  for (var i = 0; i < parts.length; i++) {
+    var seg = parts[i].trim();
+    if (!seg) continue;
+    var m = seg.match(/^C(\d+):\s*(✓|✗|Đúng|Sai)\s*\[(.*?)\/(.*)\]$/);
+    if (!m) continue;
+    var flag = m[2];
+    out.push({
+      n: Number(m[1]),
+      correct: flag === '✓' || flag === 'Đúng',
+      ans: String(m[3] || '').trim(),
+      key: String(m[4] || '').trim()
+    });
+  }
+  return out;
+}
+
+function updateErrorStatsSheet_() {
+  var ss = ss_();
+  var resSh = ss.getSheetByName(SHEET_RESULT);
+  var stSh = ss.getSheetByName(SHEET_STATS) || ss.insertSheet(SHEET_STATS);
+  stSh.clear();
+
+  var rawRows = [];
+  if (resSh && resSh.getLastRow() >= 2) {
+    rawRows = resSh.getRange(2, 1, resSh.getLastRow() - 1, 12).getValues();
+  }
+
+  rawRows.sort(function (a, b) {
+    var ta = a[0] instanceof Date ? a[0].getTime() : (new Date(a[0]).getTime() || 0);
+    var tb = b[0] instanceof Date ? b[0].getTime() : (new Date(b[0]).getTime() || 0);
+    return ta - tb;
+  });
+
+  var latestPerStuQ = {}; // key: stuKey + '##' + qNum
+  var studentMap = {};    // key: stuKey
+
+  for (var i = 0; i < rawRows.length; i++) {
+    var r = rawRows[i];
+    var timeVal = r[0];
+    var nameStr = String(r[1] == null ? '' : r[1]).trim() || 'Học sinh';
+    var clsNorm = normCls_(r[2]) || '—';
+    var stuKey = normStudentKey_(nameStr, clsNorm);
+    var autoTotal = Number(r[5]) || 0;
+    var scoreVal = Number(r[6]) || 0;
+
+    if (!studentMap[stuKey]) {
+      studentMap[stuKey] = {
+        name: nameStr,
+        cls: clsNorm,
+        count: 0,
+        firstScore: null,
+        lastScore: null,
+        maxScore: null,
+        lastTime: timeVal
+      };
+    }
+    var st = studentMap[stuKey];
+    st.name = nameStr;
+    st.cls = clsNorm;
+    st.count++;
+    st.lastTime = timeVal;
+    if (autoTotal > 0) {
+      if (st.firstScore === null) st.firstScore = scoreVal;
+      st.lastScore = scoreVal;
+      st.maxScore = st.maxScore === null ? scoreVal : Math.max(st.maxScore, scoreVal);
+    }
+
+    var entries = parseDetailEntries_(r[11]);
+    for (var j = 0; j < entries.length; j++) {
+      var ent = entries[j];
+      latestPerStuQ[stuKey + '##' + ent.n] = {
+        n: ent.n,
+        correct: ent.correct,
+        ans: ent.ans,
+        key: ent.key,
+        cls: clsNorm
+      };
+    }
+  }
+
+  // Gom thống kê theo câu hỏi từ lượt gần nhất của mỗi học sinh
+  var qMap = {};
+  var sqKeys = Object.keys(latestPerStuQ);
+  for (var k = 0; k < sqKeys.length; k++) {
+    var item = latestPerStuQ[sqKeys[k]];
+    if (!qMap[item.n]) {
+      qMap[item.n] = { n: item.n, total: 0, wrong: 0, key: item.key, wrongAnsMap: {}, wrongClsMap: {} };
+    }
+    var qStat = qMap[item.n];
+    qStat.total++;
+    if (!qStat.key && item.key) qStat.key = item.key;
+    if (!item.correct) {
+      qStat.wrong++;
+      var ansLabel = item.ans || 'Bỏ trống';
+      qStat.wrongAnsMap[ansLabel] = (qStat.wrongAnsMap[ansLabel] || 0) + 1;
+      if (item.cls && item.cls !== '—') {
+        qStat.wrongClsMap[item.cls] = (qStat.wrongClsMap[item.cls] || 0) + 1;
+      }
+    }
+  }
+
+  var qStats = Object.keys(qMap).map(function (k) {
+    var q = qMap[k];
+    q.pct = q.total > 0 ? Math.round((q.wrong / q.total) * 1000) / 10 : 0;
+    return q;
+  }).filter(function (q) {
+    return q.wrong > 0;
+  }).sort(function (a, b) {
+    if (b.pct !== a.pct) return b.pct - a.pct;
+    if (b.wrong !== a.wrong) return b.wrong - a.wrong;
+    return a.n - b.n;
+  });
+
+  var stuStats = Object.keys(studentMap).map(function (k) {
+    return studentMap[k];
+  }).sort(function (a, b) {
+    if (a.cls !== b.cls) return a.cls < b.cls ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  var tz = ss.getSpreadsheetTimeZone() || 'Asia/Ho_Chi_Minh';
+  var updatedStr = Utilities.formatDate(new Date(), tz, 'dd/MM/yyyy HH:mm');
+
+  var rows = [
+    ['THỐNG KÊ LỖI SAI PHỔ BIẾN & TỔNG HỢP THEO HỌC SINH — KHTN 9', '', '', '', '', '', ''],
+    ['Cập nhật tự động lúc: ' + updatedStr + ' (Tính theo lượt làm gần nhất của mỗi học sinh cho từng câu hỏi).', '', '', '', '', '', ''],
+    ['', '', '', '', '', '', ''],
+    ['1. TOP CÂU HỎI CẢ LỚP HAY SAI NHẤT (THEO LƯỢT GẦN NHẤT CỦA MỖI HỌC SINH)', '', '', '', '', '', ''],
+    ['Câu #', 'Số HS làm', 'Số HS sai', 'Tỉ lệ sai (%)', 'Đáp án chuẩn', 'Đáp án chọn nhầm phổ biến', 'Lớp có HS sai']
+  ];
+
+  var qStartRow = rows.length + 1;
+  if (qStats.length === 0) {
+    rows.push(['Chưa có câu hỏi nào làm sai hoặc chưa có dữ liệu nộp bài.', '', '', '', '', '', '']);
+  } else {
+    for (var qi = 0; qi < qStats.length; qi++) {
+      var qs = qStats[qi];
+      var wrongAnsTop = Object.keys(qs.wrongAnsMap).sort(function (a, b) {
+        return qs.wrongAnsMap[b] - qs.wrongAnsMap[a];
+      }).slice(0, 3).map(function (a) {
+        return a + ' (' + qs.wrongAnsMap[a] + ')';
+      }).join(', ');
+      var clsList = Object.keys(qs.wrongClsMap).sort().map(function (c) {
+        return c + ' (' + qs.wrongClsMap[c] + ')';
+      }).join(', ') || '—';
+
+      rows.push([
+        'Câu ' + qs.n,
+        qs.total,
+        qs.wrong,
+        qs.pct + '%',
+        qs.key || '—',
+        wrongAnsTop || '—',
+        clsList
+      ]);
+    }
+  }
+  var qEndRow = rows.length;
+
+  rows.push(['', '', '', '', '', '', '']);
+  var sec2Row = rows.length + 1;
+  rows.push(['2. TỔNG HỢP GỌN THEO TỪNG HỌC SINH (1 HỌC SINH = 1 DÒNG)', '', '', '', '', '', '']);
+  var tbl2HeaderRow = rows.length + 1;
+  rows.push(['Họ và tên', 'Lớp', 'Số lượt nộp', 'Điểm lần đầu', 'Điểm gần nhất', 'Điểm cao nhất', 'Lần nộp gần nhất']);
+
+  if (stuStats.length === 0) {
+    rows.push(['Chưa có dữ liệu học sinh nộp bài.', '', '', '', '', '', '']);
+  } else {
+    for (var si = 0; si < stuStats.length; si++) {
+      var s = stuStats[si];
+      var lastTimeStr = s.lastTime instanceof Date
+        ? Utilities.formatDate(s.lastTime, tz, 'dd/MM/yyyy HH:mm')
+        : String(s.lastTime || '—');
+      rows.push([
+        s.name,
+        s.cls,
+        s.count,
+        s.firstScore !== null ? s.firstScore : 'Tự luận',
+        s.lastScore !== null ? s.lastScore : 'Tự luận',
+        s.maxScore !== null ? s.maxScore : 'Tự luận',
+        lastTimeStr
+      ]);
+    }
+  }
+  var tbl2EndRow = rows.length;
+
+  stSh.getRange(1, 1, rows.length, 7).setValues(rows);
+
+  var allRange = stSh.getRange(1, 1, rows.length, 7);
+  allRange.setWrap(true).setVerticalAlignment('middle').setFontSize(10).setFontColor('#1e293b');
+  stSh.setColumnWidth(1, 150);
+  stSh.setColumnWidth(2, 100);
+  stSh.setColumnWidth(3, 105);
+  stSh.setColumnWidth(4, 115);
+  stSh.setColumnWidth(5, 130);
+  stSh.setColumnWidth(6, 250);
+  stSh.setColumnWidth(7, 200);
+  stSh.setFrozenRows(1);
+
+  stSh.getRange(1, 1, 1, 7).merge().setBackground('#0f766e').setFontColor('#ffffff').setFontWeight('bold').setFontSize(12);
+  stSh.getRange(2, 1, 1, 7).merge().setBackground('#f0fdfa').setFontColor('#115e59').setFontStyle('italic');
+  stSh.setRowHeight(1, 34);
+  stSh.setRowHeight(2, 24);
+
+  [4, sec2Row].forEach(function (r) {
+    stSh.getRange(r, 1, 1, 7).merge().setBackground('#f97316').setFontColor('#ffffff').setFontWeight('bold').setFontSize(11);
+    stSh.setRowHeight(r, 28);
+  });
+
+  [5, tbl2HeaderRow].forEach(function (r) {
+    stSh.getRange(r, 1, 1, 7).setBackground('#e2e8f0').setFontWeight('bold').setFontColor('#0f172a').setHorizontalAlignment('center');
+    stSh.setRowHeight(r, 24);
+  });
+
+  if (qStats.length === 0) {
+    stSh.getRange(qStartRow, 1, 1, 7).merge().setHorizontalAlignment('center').setFontStyle('italic').setFontColor('#64748b');
+  } else {
+    stSh.getRange(qStartRow, 1, qStats.length, 1).setFontWeight('bold');
+    stSh.getRange(qStartRow, 2, qStats.length, 4).setHorizontalAlignment('center');
+    for (var qi2 = 0; qi2 < qStats.length; qi2++) {
+      var pctCell = stSh.getRange(qStartRow + qi2, 4);
+      var pctVal = qStats[qi2].pct;
+      if (pctVal >= 50) {
+        pctCell.setBackground('#ffe4e6').setFontColor('#be123c').setFontWeight('bold');
+      } else if (pctVal >= 25) {
+        pctCell.setBackground('#fef3c7').setFontColor('#b45309').setFontWeight('bold');
+      } else {
+        pctCell.setBackground('#ecfdf5').setFontColor('#047857').setFontWeight('bold');
+      }
+    }
+  }
+
+  if (stuStats.length === 0) {
+    stSh.getRange(tbl2HeaderRow + 1, 1, 1, 7).merge().setHorizontalAlignment('center').setFontStyle('italic').setFontColor('#64748b');
+  } else {
+    stSh.getRange(tbl2HeaderRow + 1, 1, stuStats.length, 1).setFontWeight('bold');
+    stSh.getRange(tbl2HeaderRow + 1, 2, stuStats.length, 6).setHorizontalAlignment('center');
+  }
+
+  stSh.getRange(5, 1, qEndRow - 4, 7).setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+  stSh.getRange(tbl2HeaderRow, 1, tbl2EndRow - tbl2HeaderRow + 1, 7).setBorder(true, true, true, true, true, true, '#cbd5e1', SpreadsheetApp.BorderStyle.SOLID);
+
+  return { ok: true, sheet: SHEET_STATS, questions: qStats.length, students: stuStats.length };
 }

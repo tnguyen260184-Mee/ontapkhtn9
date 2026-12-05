@@ -3484,10 +3484,20 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
     if (history.length === 0) {
       html += '  <p class="text-sm text-slate-500 py-4 text-center">Chưa có lượt làm đề nào. Hãy sang tab <strong>Làm đề &amp; Nộp bài</strong> để thử sức!</p>';
     } else {
+      var distinctIdentities = {};
+      for (var idIdx = 0; idIdx < history.length; idIdx++) {
+        var idKey = (String(history[idIdx].name || '').trim().toLowerCase()) + '||' + (String(history[idIdx].cls || '').trim().toUpperCase());
+        distinctIdentities[idKey] = true;
+      }
+      var showStudentCol = Object.keys(distinctIdentities).length > 1;
+
       html += '  <div class="overflow-x-auto">';
       html += '    <table class="w-full text-left text-xs sm:text-sm border-collapse">';
       html += '      <thead><tr class="border-b border-slate-200 text-slate-500 font-semibold">';
       html += '        <th class="py-2.5 pr-3">Thời gian</th>';
+      if (showStudentCol) {
+        html += '        <th class="py-2.5 pr-3">Học sinh</th>';
+      }
       html += '        <th class="py-2.5 pr-3">Đề thi</th>';
       html += '        <th class="py-2.5 pr-3">Đúng / Tự chấm</th>';
       html += '        <th class="py-2.5 pr-3">Điểm</th>';
@@ -3499,6 +3509,9 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
         var h = history[hIdx];
         html += '      <tr class="hover:bg-slate-50/70">';
         html += '        <td class="py-2.5 pr-3 whitespace-nowrap text-slate-600">' + esc(KHTN9.utils.formatDate(h.time)) + '</td>';
+        if (showStudentCol) {
+          html += '        <td class="py-2.5 pr-3 whitespace-nowrap font-semibold text-slate-800">' + esc(h.name || '—') + (h.cls ? ' <span class="text-slate-500 font-normal">· ' + esc(h.cls) + '</span>' : '') + '</td>';
+        }
         html += '        <td class="py-2.5 pr-3 font-medium text-slate-900">' + esc(h.exam || h.examLabel || h.scope) + '</td>';
         html += '        <td class="py-2.5 pr-3">' + (h.autoTotal > 0 ? (h.correct + '/' + h.autoTotal) : ('Tự luận ' + h.essayDone + '/' + h.essayTotal)) + '</td>';
         html += '        <td class="py-2.5 pr-3 font-bold ' + (h.essayOnly ? 'text-sky-600' : (h.score >= 8 ? 'text-emerald-600' : 'text-slate-900')) + '">' + (h.essayOnly ? 'Tự luận' : Number(h.score).toFixed(2)) + '</td>';
@@ -3913,6 +3926,9 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
       loadedForUrl: null,
       error: '',
       rows: [],
+      analysisMode: 'latest', // 'latest' | 'first' | 'all'
+      tableMode: 'student',   // 'student' | 'attempts'
+      showAllWrongQs: false,
       filter: {
         search: '',
         cls: 'all',
@@ -5376,9 +5392,51 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
   /* -------------------------------------------------------------------------
      4. TAB KẾT QUẢ HỌC SINH (RESULTS)
   ------------------------------------------------------------------------- */
+  function normalizeClass(c) {
+    return String(c == null ? '' : c).trim().replace(/\s+/g, '').toUpperCase();
+  }
+
+  function normalizeStudentKey(name, cls) {
+    return String(name == null ? '' : name).trim().replace(/\s+/g, ' ').toLowerCase() + '||' + normalizeClass(cls);
+  }
+
+  function parseDetailString(detailStr) {
+    if (!detailStr) return [];
+    var parts = String(detailStr).split('|');
+    var out = [];
+    for (var i = 0; i < parts.length; i++) {
+      var seg = parts[i].trim();
+      if (!seg) continue;
+      var m = seg.match(/^C(\d+):\s*(✓|✗|Đúng|Sai)\s*\[(.*?)\/(.*)\]$/);
+      if (!m) continue;
+      var flag = m[2];
+      out.push({
+        n: Number(m[1]),
+        correct: flag === '✓' || flag === 'Đúng',
+        ans: String(m[3] || '').trim(),
+        key: String(m[4] || '').trim()
+      });
+    }
+    return out;
+  }
+
+  function buildLocalDetailString(reviewItems) {
+    if (!Array.isArray(reviewItems)) return '';
+    var parts = [];
+    for (var i = 0; i < reviewItems.length; i++) {
+      var ri = reviewItems[i];
+      if (!ri || !ri.graded) continue;
+      var ans = (ri.type === 'mcq' ? (ri.userOrig || ri.userDisplay) : ri.userDisplay) || 'Bỏ trống';
+      parts.push('C' + ri.n + ': ' + (ri.correct ? '✓' : '✗') + ' [' + ans + '/' + (ri.key || '') + ']');
+    }
+    return parts.join(' | ');
+  }
+
   function getNormalizedResults() {
     if (KHTN9.api.isConnected()) {
-      return localState.results.rows || [];
+      return (localState.results.rows || []).map(function (r) {
+        return Object.assign({}, r, { detail: r.detail || '' });
+      });
     }
     var history = Array.isArray(KHTN9.state.history) ? KHTN9.state.history : [];
     var stuInfo = KHTN9.state.studentInfo || {};
@@ -5394,9 +5452,385 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
         essayDone: Number(h.essayDone) || 0,
         essayTotal: Number(h.essayTotal) || 0,
         minutes: h.minutes != null ? Number(h.minutes) : Math.round((Number(h.durationSec) || 0) / 60),
-        exam: h.exam || h.examLabel || ''
+        exam: h.exam || h.examLabel || '',
+        detail: buildLocalDetailString(h.reviewItems)
       };
     });
+  }
+
+  function buildErrorAnalysis(rows, mode) {
+    var qs = getQuestions();
+    var qLookup = {};
+    for (var qi = 0; qi < qs.length; qi++) {
+      qLookup[String(qs[qi].n)] = qs[qi];
+    }
+
+    var sortedRows = rows.slice().sort(function (a, b) {
+      var ta = new Date(a.time).getTime() || 0;
+      var tb = new Date(b.time).getTime() || 0;
+      return ta - tb;
+    });
+
+    var observationList = [];
+    var perStuQ = {};
+
+    for (var i = 0; i < sortedRows.length; i++) {
+      var r = sortedRows[i];
+      var entries = parseDetailString(r.detail);
+      if (!entries.length) continue;
+
+      var stuName = String(r.name || '').trim() || 'Học sinh';
+      var stuCls = normalizeClass(r.cls) || '—';
+      var stuKey = normalizeStudentKey(stuName, stuCls);
+
+      for (var j = 0; j < entries.length; j++) {
+        var ent = entries[j];
+        var obs = {
+          n: ent.n,
+          correct: ent.correct,
+          ans: ent.ans,
+          key: ent.key,
+          name: stuName,
+          cls: stuCls,
+          stuKey: stuKey
+        };
+        if (mode === 'all') {
+          observationList.push(obs);
+        } else {
+          var sqKey = stuKey + '##' + ent.n;
+          if (mode === 'first') {
+            if (!perStuQ[sqKey]) perStuQ[sqKey] = obs;
+          } else {
+            perStuQ[sqKey] = obs;
+          }
+        }
+      }
+    }
+
+    if (mode !== 'all') {
+      observationList = Object.keys(perStuQ).map(function (k) { return perStuQ[k]; });
+    }
+
+    var partMap = {
+      'Vật lí': { part: 'Vật lí', total: 0, wrong: 0 },
+      'Hóa học': { part: 'Hóa học', total: 0, wrong: 0 },
+      'Sinh học': { part: 'Sinh học', total: 0, wrong: 0 }
+    };
+    var lessonMap = {};
+    var qMap = {};
+
+    for (var k = 0; k < observationList.length; k++) {
+      var item = observationList[k];
+      var meta = qLookup[String(item.n)] || null;
+      var part = (meta && meta.part) || 'Khác';
+      var chapter = (meta && meta.chapter) || '';
+      var lesson = (meta && meta.lesson) || 'Chưa phân bài';
+      var level = (meta && meta.level) || '';
+      var type = (meta && meta.type) || '';
+
+      if (partMap[part]) {
+        partMap[part].total++;
+        if (!item.correct) partMap[part].wrong++;
+      }
+
+      var lessonKey = part + '||' + chapter + '||' + lesson;
+      if (!lessonMap[lessonKey]) {
+        lessonMap[lessonKey] = {
+          part: part,
+          chapter: chapter,
+          lesson: lesson,
+          total: 0,
+          wrong: 0,
+          wrongQSet: {}
+        };
+      }
+      lessonMap[lessonKey].total++;
+      if (!item.correct) {
+        lessonMap[lessonKey].wrong++;
+        lessonMap[lessonKey].wrongQSet[item.n] = true;
+      }
+
+      if (!qMap[item.n]) {
+        qMap[item.n] = {
+          n: item.n,
+          part: part,
+          chapter: chapter,
+          lesson: lesson,
+          level: level,
+          type: type,
+          key: (meta && meta.key) || item.key || '',
+          total: 0,
+          wrong: 0,
+          wrongAnsCounts: {},
+          wrongStudents: []
+        };
+      }
+      var qsObj = qMap[item.n];
+      qsObj.total++;
+      if (!item.correct) {
+        qsObj.wrong++;
+        var ansTxt = item.ans || 'Bỏ trống';
+        qsObj.wrongAnsCounts[ansTxt] = (qsObj.wrongAnsCounts[ansTxt] || 0) + 1;
+        qsObj.wrongStudents.push({ name: item.name, cls: item.cls, ans: ansTxt });
+      }
+    }
+
+    var byPart = PARTS.map(function (p) {
+      var obj = partMap[p];
+      return {
+        part: p,
+        total: obj.total,
+        wrong: obj.wrong,
+        wrongPct: obj.total > 0 ? Math.round((obj.wrong / obj.total) * 1000) / 10 : 0
+      };
+    });
+
+    var byLesson = Object.keys(lessonMap).map(function (lk) {
+      var l = lessonMap[lk];
+      return {
+        part: l.part,
+        chapter: l.chapter,
+        lesson: l.lesson,
+        total: l.total,
+        wrong: l.wrong,
+        wrongPct: l.total > 0 ? Math.round((l.wrong / l.total) * 1000) / 10 : 0,
+        questionNums: Object.keys(l.wrongQSet).map(Number).sort(function (a, b) { return a - b; })
+      };
+    }).filter(function (l) {
+      return l.wrong > 0;
+    }).sort(function (a, b) {
+      if (b.wrongPct !== a.wrongPct) return b.wrongPct - a.wrongPct;
+      return b.wrong - a.wrong;
+    });
+
+    var byQuestion = Object.keys(qMap).map(function (qk) {
+      var q = qMap[qk];
+      var wrongPct = q.total > 0 ? Math.round((q.wrong / q.total) * 1000) / 10 : 0;
+      var topWrongAnswers = Object.keys(q.wrongAnsCounts).sort(function (a, b) {
+        return q.wrongAnsCounts[b] - q.wrongAnsCounts[a];
+      }).map(function (ans) {
+        var c = q.wrongAnsCounts[ans];
+        return {
+          ans: ans,
+          count: c,
+          pct: q.wrong > 0 ? Math.round((c / q.wrong) * 100) : 0
+        };
+      });
+      return {
+        n: q.n,
+        part: q.part,
+        chapter: q.chapter,
+        lesson: q.lesson,
+        level: q.level,
+        type: q.type,
+        key: q.key,
+        total: q.total,
+        wrong: q.wrong,
+        wrongPct: wrongPct,
+        topWrongAnswers: topWrongAnswers,
+        wrongStudents: q.wrongStudents
+      };
+    }).filter(function (q) {
+      return q.wrong > 0;
+    }).sort(function (a, b) {
+      if (b.wrongPct !== a.wrongPct) return b.wrongPct - a.wrongPct;
+      if (b.wrong !== a.wrong) return b.wrong - a.wrong;
+      return a.n - b.n;
+    });
+
+    return {
+      totalParsedEntries: observationList.length,
+      byPart: byPart,
+      byLesson: byLesson,
+      byQuestion: byQuestion
+    };
+  }
+
+  function groupRowsByStudent(rows) {
+    var sorted = rows.slice().sort(function (a, b) {
+      var ta = new Date(a.time).getTime() || 0;
+      var tb = new Date(b.time).getTime() || 0;
+      return ta - tb;
+    });
+
+    var map = {};
+    for (var i = 0; i < sorted.length; i++) {
+      var r = sorted[i];
+      var nameStr = String(r.name || '').trim() || 'Học sinh';
+      var clsNorm = normalizeClass(r.cls) || '—';
+      var key = normalizeStudentKey(nameStr, clsNorm);
+      if (!map[key]) {
+        map[key] = {
+          key: key,
+          name: nameStr,
+          cls: clsNorm,
+          attemptsCount: 0,
+          firstScore: null,
+          lastScore: null,
+          maxScore: null,
+          lastTime: r.time || '',
+          rows: []
+        };
+      }
+      var g = map[key];
+      g.name = nameStr;
+      g.cls = clsNorm;
+      g.attemptsCount++;
+      g.lastTime = r.time || g.lastTime;
+      g.rows.unshift(r); // mới nhất ở đầu
+
+      if (Number(r.autoTotal) > 0) {
+        var sc = Number(r.score) || 0;
+        if (g.firstScore === null) g.firstScore = sc;
+        g.lastScore = sc;
+        g.maxScore = g.maxScore === null ? sc : Math.max(g.maxScore, sc);
+      }
+    }
+
+    return Object.keys(map).map(function (k) {
+      return map[k];
+    }).sort(function (a, b) {
+      var ta = new Date(a.lastTime).getTime() || 0;
+      var tb = new Date(b.lastTime).getTime() || 0;
+      return tb - ta;
+    });
+  }
+
+  function openQuestionPreviewModal(qNum, stat) {
+    var qs = getQuestions();
+    var q = null;
+    for (var i = 0; i < qs.length; i++) {
+      if (Number(qs[i].n) === Number(qNum)) { q = qs[i]; break; }
+    }
+
+    var statHtml = '';
+    if (stat) {
+      var wrongSummary = (stat.topWrongAnswers || []).slice(0, 3).map(function (w) {
+        return '<span class="px-2 py-0.5 rounded-lg bg-white border border-rose-200 text-rose-800 font-semibold">' +
+          escapeHtml(w.ans) + ': ' + w.count + ' lượt (' + w.pct + '%)</span>';
+      }).join(' ');
+
+      var stuListHtml = '';
+      if (stat.wrongStudents && stat.wrongStudents.length > 0) {
+        stuListHtml =
+          '<details class="mt-2 text-xs">' +
+            '<summary class="cursor-pointer font-semibold text-rose-800 select-none">Xem danh sách ' + stat.wrongStudents.length + ' lượt làm sai</summary>' +
+            '<div class="mt-2 flex flex-wrap gap-1.5">' +
+              stat.wrongStudents.map(function (st) {
+                return '<span class="px-2 py-0.5 rounded-md bg-white border border-rose-200 text-slate-700">' +
+                  escapeHtml(st.name) + ' (' + escapeHtml(st.cls) + ') → <strong>' + escapeHtml(st.ans) + '</strong></span>';
+              }).join('') +
+            '</div>' +
+          '</details>';
+      }
+
+      statHtml =
+        '<div class="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs sm:text-sm space-y-2">' +
+          '<div class="flex flex-wrap items-center justify-between gap-2">' +
+            '<span class="font-bold text-rose-900">Tỉ lệ làm sai của lớp: ' + stat.wrong + '/' + stat.total + ' (' + stat.wrongPct + '%)</span>' +
+            (stat.key ? '<span class="px-2.5 py-0.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Đáp án chuẩn: ' + escapeHtml(stat.key) + '</span>' : '') +
+          '</div>' +
+          (wrongSummary ? '<div class="flex flex-wrap items-center gap-1.5 text-xs"><span class="text-rose-800 font-semibold">Hay chọn nhầm:</span> ' + wrongSummary + '</div>' : '') +
+          stuListHtml +
+        '</div>';
+    }
+
+    var qHtml = '';
+    if (!q) {
+      qHtml = '<div class="p-4 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-600">Không tìm thấy nội dung Câu ' + escapeHtml(qNum) + ' trong ngân hàng câu hỏi hiện tại.</div>';
+    } else {
+      var optsHtml = '';
+      if (q.type === 'mcq' && Array.isArray(q.opts)) {
+        var letters = ['A', 'B', 'C', 'D'];
+        optsHtml =
+          '<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">' +
+            q.opts.map(function (opt, idx) {
+              var letter = letters[idx] || String(idx + 1);
+              var isKey = String(q.key || '').trim().toUpperCase() === letter;
+              return '<div class="px-3 py-2 rounded-xl border text-xs sm:text-sm flex items-start gap-2 ' +
+                (isKey ? 'bg-emerald-50 border-emerald-400 text-emerald-900 font-semibold' : 'bg-slate-50 border-slate-200 text-slate-700') + '">' +
+                '<span class="font-bold shrink-0">' + letter + '.</span>' +
+                '<div class="flex-1 min-w-0">' + (opt || '') + '</div>' +
+              '</div>';
+            }).join('') +
+          '</div>';
+      }
+
+      qHtml =
+        '<div class="space-y-3">' +
+          '<div class="flex flex-wrap items-center gap-1.5">' +
+            '<span class="px-2.5 py-0.5 rounded-lg text-xs font-semibold ' + KHTN9.utils.partBadgeClass(q.part) + '">' + escapeHtml(q.part) + '</span>' +
+            '<span class="px-2.5 py-0.5 rounded-lg text-xs font-semibold ' + KHTN9.utils.levelBadgeClass(q.level) + '">' + escapeHtml(q.level) + '</span>' +
+            '<span class="px-2.5 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold">' + escapeHtml(KHTN9.utils.typeLabel(q.type)) + '</span>' +
+            (q.lesson ? '<span class="text-xs text-slate-500">' + escapeHtml(q.chapter ? q.chapter + ' · ' + q.lesson : q.lesson) + '</span>' : '') +
+          '</div>' +
+          '<div class="text-sm sm:text-base text-slate-900 leading-relaxed space-y-2">' + (q.stem || '') + '</div>' +
+          optsHtml +
+          '<div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm space-y-1.5">' +
+            '<div><strong class="text-emerald-900">Đáp án chuẩn:</strong> ' + (q.ans || escapeHtml(q.key || '—')) + '</div>' +
+            (q.sol ? '<div><strong class="text-emerald-900">Lời giải chi tiết:</strong><div class="mt-1 leading-relaxed">' + q.sol + '</div></div>' : '') +
+          '</div>' +
+        '</div>';
+    }
+
+    KHTN9.ui.openModal({
+      title: 'Chiếu chữa bài — Câu ' + escapeHtml(qNum),
+      bodyHtml: '<div class="space-y-4">' + statHtml + qHtml + '</div>',
+      footerHtml: '<button id="res-preview-close" type="button" class="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold">Đóng</button>',
+      maxWidth: 'max-w-3xl'
+    });
+
+    var closeBtn = document.getElementById('res-preview-close');
+    if (closeBtn) closeBtn.addEventListener('click', KHTN9.ui.closeModal);
+    typesetSafe(document.getElementById('app-modal'));
+  }
+
+  function openStudentAttemptsModal(group) {
+    if (!group) return;
+    var rowsHtml = (group.rows || []).map(function (r) {
+      var hasAuto = Number(r.autoTotal) > 0;
+      var badgeCls = scoreBadgeClass(r.score, r.autoTotal);
+      return '<tr class="hover:bg-slate-50">' +
+        '<td class="px-3 py-2 whitespace-nowrap text-xs text-slate-600">' + escapeHtml(KHTN9.utils.formatDate(r.time) || '—') + '</td>' +
+        '<td class="px-3 py-2 text-xs font-medium text-slate-800">' + escapeHtml(r.exam || r.scope || '—') + '</td>' +
+        '<td class="px-3 py-2 text-center text-xs whitespace-nowrap">' + (hasAuto ? (escapeHtml(r.correct) + '/' + escapeHtml(r.autoTotal)) : '—') + '</td>' +
+        '<td class="px-3 py-2 text-center whitespace-nowrap"><span class="inline-block px-2 py-0.5 rounded-full border text-xs font-bold ' + badgeCls + '">' + (hasAuto ? formatScore(r.score) : 'Tự luận') + '</span></td>' +
+        '<td class="px-3 py-2 text-center text-xs whitespace-nowrap text-slate-600">' + (r.minutes != null && r.minutes !== '' ? escapeHtml(r.minutes) + ' phút' : '—') + '</td>' +
+      '</tr>';
+    }).join('');
+
+    var bodyHtml =
+      '<div class="space-y-4">' +
+        '<div class="p-3.5 rounded-xl bg-teal-50 border border-teal-200 flex flex-wrap items-center gap-4 text-xs sm:text-sm">' +
+          '<div><span class="text-slate-600">Số lượt nộp:</span> <strong>' + group.attemptsCount + '</strong></div>' +
+          '<div><span class="text-slate-600">Điểm đầu:</span> <strong>' + (group.firstScore !== null ? formatScore(group.firstScore) : '—') + '</strong></div>' +
+          '<div><span class="text-slate-600">Gần nhất:</span> <strong>' + (group.lastScore !== null ? formatScore(group.lastScore) : '—') + '</strong></div>' +
+          '<div><span class="text-slate-600">Cao nhất:</span> <strong class="text-emerald-700">' + (group.maxScore !== null ? formatScore(group.maxScore) : '—') + '</strong></div>' +
+        '</div>' +
+        '<div class="overflow-x-auto border border-slate-200 rounded-xl">' +
+          '<table class="w-full text-left border-collapse text-xs sm:text-sm">' +
+            '<thead><tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">' +
+              '<th class="px-3 py-2.5">Thời gian</th>' +
+              '<th class="px-3 py-2.5">Đề thi / Phạm vi</th>' +
+              '<th class="px-3 py-2.5 text-center">Đúng / Tổng</th>' +
+              '<th class="px-3 py-2.5 text-center">Điểm /10</th>' +
+              '<th class="px-3 py-2.5 text-center">Thời gian làm</th>' +
+            '</tr></thead>' +
+            '<tbody class="divide-y divide-slate-100">' + rowsHtml + '</tbody>' +
+          '</table>' +
+        '</div>' +
+      '</div>';
+
+    KHTN9.ui.openModal({
+      title: escapeHtml(group.name) + ' · Lớp ' + escapeHtml(group.cls),
+      bodyHtml: bodyHtml,
+      footerHtml: '<button id="res-stu-modal-close" type="button" class="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold">Đóng</button>',
+      maxWidth: 'max-w-3xl'
+    });
+
+    var closeBtn = document.getElementById('res-stu-modal-close');
+    if (closeBtn) closeBtn.addEventListener('click', KHTN9.ui.closeModal);
+    typesetSafe(document.getElementById('app-modal'));
   }
 
   async function loadSheetResults(force) {
@@ -5449,11 +5883,11 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
     var rf = localState.results.filter;
     var searchName = (rf.search || '').trim().toLowerCase();
 
-    var distinctClasses = Array.from(new Set(allRows.map(function (r) { return String(r.cls || '').trim(); }).filter(Boolean))).sort();
+    var distinctClasses = Array.from(new Set(allRows.map(function (r) { return normalizeClass(r.cls); }).filter(Boolean))).sort();
     var distinctScopes = Array.from(new Set(allRows.map(function (r) { return String(r.scope || '').trim(); }).filter(Boolean))).sort();
 
     var filtered = allRows.filter(function (r) {
-      if (rf.cls !== 'all' && String(r.cls || '').trim() !== rf.cls) return false;
+      if (rf.cls !== 'all' && normalizeClass(r.cls) !== rf.cls) return false;
       if (rf.scope !== 'all' && String(r.scope || '').trim() !== rf.scope) return false;
       if (searchName) {
         var nameStr = (String(r.name || '') + ' ' + String(r.cls || '') + ' ' + String(r.exam || '')).toLowerCase();
@@ -5462,8 +5896,13 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
       return true;
     });
 
-    // KPIs
+    // KPIs & Thống kê lỗi sai / Gom theo HS
     var totalCount = filtered.length;
+    var studentGroups = groupRowsByStudent(filtered);
+    var analysisMode = localState.results.analysisMode || 'latest';
+    var tableMode = localState.results.tableMode || 'student';
+    var analysis = buildErrorAnalysis(filtered, analysisMode);
+
     var gradedRows = filtered.filter(function (r) { return Number(r.autoTotal) > 0; });
     var avgScore = gradedRows.length
       ? gradedRows.reduce(function (s, r) { return s + (Number(r.score) || 0); }, 0) / gradedRows.length
@@ -5495,6 +5934,217 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
           '<button id="res-retry-btn" type="button" class="px-3 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold">Thử lại</button>' +
         '</div>'
       : '';
+
+    var analysisSectionHtml =
+      '<div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">' +
+        '<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">' +
+          '<div>' +
+            '<h4 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">' +
+              '<i data-lucide="target" class="w-4 h-4 text-rose-600"></i>' +
+              '<span>Phân tích lỗi sai phổ biến của lớp</span>' +
+            '</h4>' +
+            '<p class="text-xs text-slate-500 mt-0.5">Tổng hợp lỗ hổng theo bài học và câu hỏi sai nhiều nhất để tập trung ôn tập.</p>' +
+          '</div>' +
+          '<div class="inline-flex flex-wrap rounded-xl border border-slate-200 p-1 bg-slate-50 gap-1">' +
+            [
+              { id: 'latest', label: 'Lượt gần nhất / HS' },
+              { id: 'first', label: 'Lượt đầu / HS' },
+              { id: 'all', label: 'Tất cả lượt' }
+            ].map(function (m) {
+              var active = analysisMode === m.id;
+              return '<button type="button" data-analysis-mode="' + m.id + '" class="px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ' +
+                (active ? 'bg-teal-600 text-white shadow-sm' : 'text-slate-600 hover:bg-white') + '">' + m.label + '</button>';
+            }).join('') +
+          '</div>' +
+        '</div>' +
+        (analysis.totalParsedEntries === 0
+          ? (filtered.length > 0 && connected
+              ? '<div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-900">' +
+                  '<strong>Chưa có dữ liệu chi tiết từng câu (cột L):</strong> Hãy cập nhật <code>Code.gs</code> bản mới (trả thêm cột <code>detail</code> trong <code>results_()</code>), triển khai phiên bản mới rồi bấm <strong>"Tải từ Google Sheet"</strong>.' +
+                '</div>'
+              : '<div class="py-6 text-center text-xs text-slate-400">Chưa có dữ liệu chi tiết câu trả lời để phân tích.</div>')
+          : '<div class="grid grid-cols-1 sm:grid-cols-3 gap-3">' +
+              analysis.byPart.map(function (p) {
+                var barCls = p.wrongPct >= 50 ? 'bg-rose-500' : (p.wrongPct >= 25 ? 'bg-amber-500' : 'bg-emerald-500');
+                return '<div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">' +
+                  '<div class="flex items-center justify-between text-xs">' +
+                    '<span class="font-bold px-2 py-0.5 rounded-md ' + KHTN9.utils.partBadgeClass(p.part) + '">' + escapeHtml(p.part) + '</span>' +
+                    '<span class="font-bold text-slate-800">' + (p.total > 0 ? ('Sai ' + p.wrongPct + '% (' + p.wrong + '/' + p.total + ')') : 'Chưa có lượt') + '</span>' +
+                  '</div>' +
+                  '<div class="w-full h-2 rounded-full bg-slate-200 overflow-hidden">' +
+                    '<div class="h-full rounded-full ' + barCls + '" style="width:' + Math.min(100, p.wrongPct) + '%"></div>' +
+                  '</div>' +
+                '</div>';
+              }).join('') +
+            '</div>' +
+            '<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">' +
+              // Bảng A: Theo Bài học / Chủ đề
+              '<div class="border border-slate-200 rounded-xl p-3.5 space-y-2.5">' +
+                '<h5 class="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-1.5">' +
+                  '<i data-lucide="book-open" class="w-4 h-4 text-orange-500"></i>' +
+                  '<span>Chủ đề / Bài học cần tập trung ôn lại</span>' +
+                '</h5>' +
+                (analysis.byLesson.length === 0
+                  ? '<p class="text-xs text-emerald-700 py-4 text-center">Chưa ghi nhận bài học nào có câu làm sai!</p>'
+                  : '<div class="space-y-2.5 max-h-80 overflow-y-auto pr-1">' +
+                      analysis.byLesson.map(function (ls) {
+                        var barCls = ls.wrongPct >= 50 ? 'bg-rose-500' : (ls.wrongPct >= 25 ? 'bg-amber-500' : 'bg-emerald-500');
+                        var badgeTxtCls = ls.wrongPct >= 50 ? 'text-rose-700' : (ls.wrongPct >= 25 ? 'text-amber-700' : 'text-emerald-700');
+                        return '<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">' +
+                          '<div class="flex items-start justify-between gap-2">' +
+                            '<div class="min-w-0">' +
+                              '<div class="flex items-center gap-1.5 flex-wrap">' +
+                                '<span class="px-1.5 py-0.5 rounded text-[11px] font-semibold ' + KHTN9.utils.partBadgeClass(ls.part) + '">' + escapeHtml(ls.part) + '</span>' +
+                                '<span class="text-xs font-bold text-slate-800">' + escapeHtml(ls.lesson) + '</span>' +
+                              '</div>' +
+                              (ls.chapter ? '<div class="text-[11px] text-slate-500 mt-0.5">' + escapeHtml(ls.chapter) + '</div>' : '') +
+                            '</div>' +
+                            '<span class="text-xs font-extrabold shrink-0 ' + badgeTxtCls + '">Sai ' + ls.wrongPct + '% (' + ls.wrong + '/' + ls.total + ')</span>' +
+                          '</div>' +
+                          '<div class="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">' +
+                            '<div class="h-full rounded-full ' + barCls + '" style="width:' + Math.min(100, ls.wrongPct) + '%"></div>' +
+                          '</div>' +
+                          '<div class="flex flex-wrap gap-1 pt-0.5">' +
+                            ls.questionNums.map(function (qn) {
+                              return '<button type="button" data-preview-q="' + qn + '" class="px-2 py-0.5 rounded-md bg-white border border-slate-300 hover:border-teal-500 hover:text-teal-700 text-[11px] font-semibold text-slate-700 transition cursor-pointer">Câu ' + qn + '</button>';
+                            }).join('') +
+                          '</div>' +
+                        '</div>';
+                      }).join('') +
+                    '</div>') +
+              '</div>' +
+              // Bảng B: Top câu hỏi hay sai nhất
+              '<div class="border border-slate-200 rounded-xl p-3.5 space-y-2.5">' +
+                '<div class="flex items-center justify-between gap-2">' +
+                  '<h5 class="text-xs sm:text-sm font-bold text-slate-800 flex items-center gap-1.5">' +
+                    '<i data-lucide="alert-circle" class="w-4 h-4 text-rose-500"></i>' +
+                    '<span>Top câu hỏi sai nhiều nhất (' + analysis.byQuestion.length + ')</span>' +
+                  '</h5>' +
+                  (analysis.byQuestion.length > 10
+                    ? '<button id="btn-toggle-all-wrong-qs" type="button" class="text-xs font-semibold text-teal-600 hover:underline cursor-pointer">' +
+                        (localState.results.showAllWrongQs ? 'Thu gọn (Top 10)' : 'Xem tất cả (' + analysis.byQuestion.length + ' câu)') +
+                      '</button>'
+                    : '') +
+                '</div>' +
+                (analysis.byQuestion.length === 0
+                  ? '<p class="text-xs text-emerald-700 py-4 text-center">Tuyệt vời! Chưa có câu hỏi nào làm sai.</p>'
+                  : '<div class="overflow-x-auto max-h-80 overflow-y-auto">' +
+                      '<table class="w-full text-left border-collapse text-xs">' +
+                        '<thead><tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">' +
+                          '<th class="px-2 py-2">Câu</th>' +
+                          '<th class="px-2 py-2">Bài học / Mức độ</th>' +
+                          '<th class="px-2 py-2 text-center">Sai</th>' +
+                          '<th class="px-2 py-2">Hay chọn nhầm</th>' +
+                          '<th class="px-2 py-2 text-right">Chữa bài</th>' +
+                        '</tr></thead>' +
+                        '<tbody class="divide-y divide-slate-100">' +
+                          (localState.results.showAllWrongQs ? analysis.byQuestion : analysis.byQuestion.slice(0, 10)).map(function (qsItem) {
+                            var pctCls = qsItem.wrongPct >= 50 ? 'bg-rose-100 text-rose-800' : (qsItem.wrongPct >= 25 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800');
+                            var topWrong = (qsItem.topWrongAnswers || []).slice(0, 2).map(function (w) {
+                              return escapeHtml(w.ans) + ' (' + w.count + ')';
+                            }).join(', ');
+                            return '<tr class="hover:bg-slate-50">' +
+                              '<td class="px-2 py-2 font-bold whitespace-nowrap text-slate-900">Câu ' + qsItem.n + '</td>' +
+                              '<td class="px-2 py-2">' +
+                                '<div class="font-medium text-slate-800 line-clamp-1">' + escapeHtml(qsItem.lesson || '—') + '</div>' +
+                                '<div class="text-[11px] text-slate-500">' + escapeHtml(qsItem.part) + (qsItem.level ? ' · ' + escapeHtml(qsItem.level) : '') + '</div>' +
+                              '</td>' +
+                              '<td class="px-2 py-2 text-center whitespace-nowrap">' +
+                                '<span class="px-2 py-0.5 rounded-full font-bold ' + pctCls + '">' + qsItem.wrongPct + '%</span>' +
+                                '<div class="text-[10px] text-slate-500 mt-0.5">' + qsItem.wrong + '/' + qsItem.total + '</div>' +
+                              '</td>' +
+                              '<td class="px-2 py-2 text-slate-700">' + (topWrong || '—') + '</td>' +
+                              '<td class="px-2 py-2 text-right whitespace-nowrap">' +
+                                '<button type="button" data-preview-q="' + qsItem.n + '" class="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-600 text-teal-700 hover:text-white border border-teal-200 font-semibold transition cursor-pointer">Chiếu chữa bài</button>' +
+                              '</td>' +
+                            '</tr>';
+                          }).join('') +
+                        '</tbody>' +
+                      '</table>' +
+                    '</div>') +
+              '</div>' +
+            '</div>') +
+      '</div>';
+
+    var tableBodySectionHtml = tableMode === 'student'
+      ? '<table class="w-full text-left border-collapse text-xs sm:text-sm">' +
+          '<thead>' +
+            '<tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">' +
+              '<th class="px-3.5 py-3">Họ và tên</th>' +
+              '<th class="px-3.5 py-3">Lớp</th>' +
+              '<th class="px-3.5 py-3 text-center">Số lượt</th>' +
+              '<th class="px-3.5 py-3 text-center">Điểm đầu</th>' +
+              '<th class="px-3.5 py-3 text-center">Gần nhất</th>' +
+              '<th class="px-3.5 py-3 text-center">Cao nhất</th>' +
+              '<th class="px-3.5 py-3">Nộp gần nhất</th>' +
+              '<th class="px-3.5 py-3 text-right">Chi tiết</th>' +
+            '</tr>' +
+          '</thead>' +
+          '<tbody class="divide-y divide-slate-100">' +
+            (studentGroups.length === 0
+              ? '<tr><td colspan="8" class="px-4 py-8 text-center text-slate-500">Chưa có học sinh nào khớp điều kiện lọc.</td></tr>'
+              : studentGroups.map(function (g) {
+                  var lastBadge = g.lastScore !== null ? scoreBadgeClass(g.lastScore, 1) : 'bg-slate-100 text-slate-700 border-slate-200';
+                  return '<tr class="hover:bg-slate-50/70">' +
+                    '<td class="px-3.5 py-2.5 font-semibold text-slate-800">' + escapeHtml(g.name) + '</td>' +
+                    '<td class="px-3.5 py-2.5 whitespace-nowrap text-slate-700">' + escapeHtml(g.cls) + '</td>' +
+                    '<td class="px-3.5 py-2.5 text-center whitespace-nowrap font-semibold text-slate-700">' + g.attemptsCount + '</td>' +
+                    '<td class="px-3.5 py-2.5 text-center whitespace-nowrap text-slate-600">' + (g.firstScore !== null ? formatScore(g.firstScore) : 'Tự luận') + '</td>' +
+                    '<td class="px-3.5 py-2.5 text-center whitespace-nowrap"><span class="inline-block px-2.5 py-0.5 rounded-full border text-xs font-bold ' + lastBadge + '">' + (g.lastScore !== null ? formatScore(g.lastScore) : 'Tự luận') + '</span></td>' +
+                    '<td class="px-3.5 py-2.5 text-center whitespace-nowrap font-bold text-emerald-700">' + (g.maxScore !== null ? formatScore(g.maxScore) : 'Tự luận') + '</td>' +
+                    '<td class="px-3.5 py-2.5 whitespace-nowrap text-slate-500 text-xs">' + escapeHtml(KHTN9.utils.formatDate(g.lastTime) || '—') + '</td>' +
+                    '<td class="px-3.5 py-2.5 text-right whitespace-nowrap">' +
+                      '<button type="button" data-view-student="' + escapeHtml(g.key) + '" class="px-2.5 py-1 rounded-lg text-xs font-semibold bg-teal-50 hover:bg-teal-100 text-teal-700 border border-teal-200 transition cursor-pointer">Xem lượt</button>' +
+                    '</td>' +
+                  '</tr>';
+                }).join('')) +
+          '</tbody>' +
+        '</table>'
+      : '<table class="w-full text-left border-collapse text-xs sm:text-sm">' +
+          '<thead>' +
+            '<tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">' +
+              '<th class="px-3.5 py-3">Thời gian</th>' +
+              '<th class="px-3.5 py-3">Họ và tên</th>' +
+              '<th class="px-3.5 py-3">Lớp</th>' +
+              '<th class="px-3.5 py-3">Phạm vi / Đề</th>' +
+              '<th class="px-3.5 py-3 text-center">Đúng / Tổng</th>' +
+              '<th class="px-3.5 py-3 text-center">Điểm /10</th>' +
+              '<th class="px-3.5 py-3 text-center">Tự luận</th>' +
+              '<th class="px-3.5 py-3 text-center">Thời gian làm</th>' +
+            '</tr>' +
+          '</thead>' +
+          '<tbody class="divide-y divide-slate-100">' +
+            (filtered.length === 0
+              ? '<tr><td colspan="8" class="px-4 py-8 text-center text-slate-500">Chưa có lượt nộp nào khớp điều kiện lọc.</td></tr>'
+              : filtered.map(function (r) {
+                  var hasAuto = Number(r.autoTotal) > 0;
+                  var badgeCls = scoreBadgeClass(r.score, r.autoTotal);
+                  return '<tr class="hover:bg-slate-50/70">' +
+                    '<td class="px-3.5 py-2.5 whitespace-nowrap text-slate-500 text-xs">' + escapeHtml(KHTN9.utils.formatDate(r.time) || '—') + '</td>' +
+                    '<td class="px-3.5 py-2.5 font-semibold text-slate-800">' + escapeHtml(r.name || '—') + '</td>' +
+                    '<td class="px-3.5 py-2.5 whitespace-nowrap text-slate-700">' + escapeHtml(r.cls || '—') + '</td>' +
+                    '<td class="px-3.5 py-2.5">' +
+                      '<div class="font-medium text-slate-800">' + escapeHtml(r.scope || '—') + '</div>' +
+                      (r.exam ? '<div class="text-[11px] text-slate-500">' + escapeHtml(r.exam) + '</div>' : '') +
+                    '</td>' +
+                    '<td class="px-3.5 py-2.5 text-center whitespace-nowrap">' +
+                      (hasAuto ? (escapeHtml(r.correct) + '/' + escapeHtml(r.autoTotal)) : '—') +
+                    '</td>' +
+                    '<td class="px-3.5 py-2.5 text-center whitespace-nowrap">' +
+                      '<span class="inline-block px-2.5 py-0.5 rounded-full border text-xs font-bold ' + badgeCls + '">' +
+                        (hasAuto ? formatScore(r.score) : 'Tự luận') +
+                      '</span>' +
+                    '</td>' +
+                    '<td class="px-3.5 py-2.5 text-center whitespace-nowrap text-slate-600">' +
+                      (Number(r.essayTotal) > 0 ? (escapeHtml(r.essayDone || 0) + '/' + escapeHtml(r.essayTotal)) : '—') +
+                    '</td>' +
+                    '<td class="px-3.5 py-2.5 text-center whitespace-nowrap text-slate-600">' +
+                      (r.minutes != null && r.minutes !== '' ? escapeHtml(r.minutes) + ' phút' : '—') +
+                    '</td>' +
+                  '</tr>';
+                }).join('')) +
+          '</tbody>' +
+        '</table>';
 
     var html =
       '<div class="space-y-4">' +
@@ -5548,7 +6198,7 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
 
         // 4 KPI Cards
         '<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">' +
-          renderKpiCard('Tổng lượt nộp', String(totalCount), 'users', 'bg-teal-50 text-teal-600') +
+          renderKpiCard('Lượt nộp / Học sinh', totalCount + ' lượt (' + studentGroups.length + ' HS)', 'users', 'bg-teal-50 text-teal-600') +
           renderKpiCard('Điểm trung bình', avgScore !== null ? formatScore(avgScore) : '—', 'trending-up', 'bg-sky-50 text-sky-600') +
           renderKpiCard('Điểm cao nhất', maxScore !== null ? formatScore(maxScore) : '—', 'award', 'bg-amber-50 text-amber-600') +
           renderKpiCard('Tỉ lệ đạt >= 8.0', passRate !== null ? (passRate + '% (' + passHighCount + '/' + gradedRows.length + ')') : '—', 'check-circle-2', 'bg-emerald-50 text-emerald-600') +
@@ -5565,55 +6215,21 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
             : '<div class="h-56 w-full"><canvas id="teacher-score-chart"></canvas></div>') +
         '</div>' +
 
-        // Bảng chi tiết lượt nộp
+        // Phân tích lỗi sai phổ biến của lớp
+        analysisSectionHtml +
+
+        // Bảng danh sách kết quả (Gom theo HS hoặc Từng lượt nộp)
         '<div class="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">' +
-          '<div class="overflow-x-auto">' +
-            '<table class="w-full text-left border-collapse text-xs sm:text-sm">' +
-              '<thead>' +
-                '<tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">' +
-                  '<th class="px-3.5 py-3">Thời gian</th>' +
-                  '<th class="px-3.5 py-3">Họ và tên</th>' +
-                  '<th class="px-3.5 py-3">Lớp</th>' +
-                  '<th class="px-3.5 py-3">Phạm vi / Đề</th>' +
-                  '<th class="px-3.5 py-3 text-center">Đúng / Tổng</th>' +
-                  '<th class="px-3.5 py-3 text-center">Điểm /10</th>' +
-                  '<th class="px-3.5 py-3 text-center">Tự luận</th>' +
-                  '<th class="px-3.5 py-3 text-center">Thời gian làm</th>' +
-                '</tr>' +
-              '</thead>' +
-              '<tbody class="divide-y divide-slate-100">' +
-                (filtered.length === 0
-                  ? '<tr><td colspan="8" class="px-4 py-8 text-center text-slate-500">Chưa có lượt nộp nào khớp điều kiện lọc.</td></tr>'
-                  : filtered.map(function (r) {
-                      var hasAuto = Number(r.autoTotal) > 0;
-                      var badgeCls = scoreBadgeClass(r.score, r.autoTotal);
-                      return '<tr class="hover:bg-slate-50/70">' +
-                        '<td class="px-3.5 py-2.5 whitespace-nowrap text-slate-500 text-xs">' + escapeHtml(KHTN9.utils.formatDate(r.time) || '—') + '</td>' +
-                        '<td class="px-3.5 py-2.5 font-semibold text-slate-800">' + escapeHtml(r.name || '—') + '</td>' +
-                        '<td class="px-3.5 py-2.5 whitespace-nowrap text-slate-700">' + escapeHtml(r.cls || '—') + '</td>' +
-                        '<td class="px-3.5 py-2.5">' +
-                          '<div class="font-medium text-slate-800">' + escapeHtml(r.scope || '—') + '</div>' +
-                          (r.exam ? '<div class="text-[11px] text-slate-500">' + escapeHtml(r.exam) + '</div>' : '') +
-                        '</td>' +
-                        '<td class="px-3.5 py-2.5 text-center whitespace-nowrap">' +
-                          (hasAuto ? (escapeHtml(r.correct) + '/' + escapeHtml(r.autoTotal)) : '—') +
-                        '</td>' +
-                        '<td class="px-3.5 py-2.5 text-center whitespace-nowrap">' +
-                          '<span class="inline-block px-2.5 py-0.5 rounded-full border text-xs font-bold ' + badgeCls + '">' +
-                            (hasAuto ? formatScore(r.score) : 'Tự luận') +
-                          '</span>' +
-                        '</td>' +
-                        '<td class="px-3.5 py-2.5 text-center whitespace-nowrap text-slate-600">' +
-                          (Number(r.essayTotal) > 0 ? (escapeHtml(r.essayDone || 0) + '/' + escapeHtml(r.essayTotal)) : '—') +
-                        '</td>' +
-                        '<td class="px-3.5 py-2.5 text-center whitespace-nowrap text-slate-600">' +
-                          (r.minutes != null && r.minutes !== '' ? escapeHtml(r.minutes) + ' phút' : '—') +
-                        '</td>' +
-                      '</tr>';
-                    }).join('')) +
-              '</tbody>' +
-            '</table>' +
+          '<div class="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">' +
+            '<h4 class="text-sm font-bold text-slate-800">Danh sách kết quả</h4>' +
+            '<div class="inline-flex rounded-xl border border-slate-200 p-1 bg-slate-50 gap-1">' +
+              '<button type="button" data-table-mode="student" class="px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ' +
+                (tableMode === 'student' ? 'bg-teal-600 text-white shadow-sm' : 'text-slate-600 hover:bg-white') + '">Gom theo học sinh (' + studentGroups.length + ')</button>' +
+              '<button type="button" data-table-mode="attempts" class="px-2.5 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ' +
+                (tableMode === 'attempts' ? 'bg-teal-600 text-white shadow-sm' : 'text-slate-600 hover:bg-white') + '">Từng lượt nộp (' + filtered.length + ')</button>' +
+            '</div>' +
           '</div>' +
+          '<div class="overflow-x-auto">' + tableBodySectionHtml + '</div>' +
         '</div>' +
       '</div>';
 
@@ -5672,6 +6288,53 @@ const KHTN9_DEFAULT_DATA = {"meta":{"title":"ĐỀ CƯƠNG ÔN TẬP CUỐI HỌ
         typesetSafe(container);
       });
     }
+
+    container.querySelectorAll('[data-analysis-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        localState.results.analysisMode = btn.getAttribute('data-analysis-mode') || 'latest';
+        renderResultsTab(container);
+        typesetSafe(container);
+      });
+    });
+
+    container.querySelectorAll('[data-table-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        localState.results.tableMode = btn.getAttribute('data-table-mode') || 'student';
+        renderResultsTab(container);
+        typesetSafe(container);
+      });
+    });
+
+    var toggleAllWrongBtn = document.getElementById('btn-toggle-all-wrong-qs');
+    if (toggleAllWrongBtn) {
+      toggleAllWrongBtn.addEventListener('click', function () {
+        localState.results.showAllWrongQs = !localState.results.showAllWrongQs;
+        renderResultsTab(container);
+        typesetSafe(container);
+      });
+    }
+
+    container.querySelectorAll('[data-preview-q]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var qn = Number(btn.getAttribute('data-preview-q'));
+        var foundStat = null;
+        for (var i = 0; i < analysis.byQuestion.length; i++) {
+          if (analysis.byQuestion[i].n === qn) { foundStat = analysis.byQuestion[i]; break; }
+        }
+        openQuestionPreviewModal(qn, foundStat);
+      });
+    });
+
+    container.querySelectorAll('[data-view-student]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var sk = btn.getAttribute('data-view-student');
+        var foundGroup = null;
+        for (var i = 0; i < studentGroups.length; i++) {
+          if (studentGroups[i].key === sk) { foundGroup = studentGroups[i]; break; }
+        }
+        openStudentAttemptsModal(foundGroup);
+      });
+    });
   }
 
   function renderKpiCard(title, value, icon, iconCls) {
